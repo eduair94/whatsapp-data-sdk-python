@@ -1,0 +1,575 @@
+"""The WhatsApp Data API client."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+
+from .config import ResolvedConfig, resolve_config
+from .errors import ValidationError
+from .http import HttpTransport
+from .types import (
+    BulkDbResponse,
+    CarrierAltResponse,
+    CarrierLookupResponse,
+    DeviceCountResponse,
+    DriveFolderInfoResponse,
+    OsintInfoResponse,
+    PaginatedResponse,
+    PhoneBreachesResponse,
+    PictureResult,
+    ProximitySearchResponse,
+    TelegramCheckResponse,
+    WhatsAppEntry,
+)
+from .utils import QueryValue, to_digits, to_e164
+
+_NOT_IN_DATABASE = re.compile(r"NOT_?IN_?DATABASE", re.IGNORECASE)
+
+
+class WhatsAppDataClient:
+    """Client for the WhatsApp Data API.
+
+    >>> client = WhatsAppDataClient(api_key="...")
+    >>> profile = client.get_profile("59898297150")
+
+    The default ``proxy`` transport talks to ``whatsapp-proxy.checkleaked.cc``.
+    Pass ``transport="rapidapi"`` to use the ``wp-data`` / ``wp-data-db-only``
+    RapidAPI hosts instead. Every method also accepts ``timeout`` and
+    ``retries`` for per-call tuning.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        transport: str = "proxy",
+        base_url: Optional[str] = None,
+        cache_base_url: Optional[str] = None,
+        rapidapi_host: Optional[str] = None,
+        rapidapi_cache_host: Optional[str] = None,
+        timeout: float = 60.0,
+        retries: int = 2,
+        retry_delay: float = 0.5,
+        user_agent: Optional[str] = None,
+        session: Any = None,
+    ) -> None:
+        self.config: ResolvedConfig = resolve_config(
+            api_key,
+            transport=transport,
+            base_url=base_url,
+            cache_base_url=cache_base_url,
+            rapidapi_host=rapidapi_host,
+            rapidapi_cache_host=rapidapi_cache_host,
+            timeout=timeout,
+            retries=retries,
+            retry_delay=retry_delay,
+            user_agent=user_agent,
+            session=session,
+        )
+        self.http = HttpTransport(self.config)
+
+    # ── Profile ─────────────────────────────────────────────────────────
+
+    def get_profile(
+        self,
+        number: str,
+        *,
+        telegram: Optional[bool] = None,
+        base64: Optional[bool] = None,
+        lookup: Optional[bool] = None,
+        google: Optional[bool] = None,
+        include_carrier: Optional[bool] = None,
+        ignore_profile_pic: Optional[bool] = None,
+        include_updated_picture_history: Optional[bool] = None,
+        gemini_face_analysis: Optional[bool] = None,
+        reverse_image_search: Optional[bool] = None,
+        full_ai_report: Optional[bool] = None,
+        include_device_count: Optional[bool] = None,
+        only_check: Optional[bool] = None,
+        force_bypass_cache: Optional[bool] = None,
+        bypass_profile_pic_cache: Optional[bool] = None,
+        use_cache: Optional[bool] = None,
+        include_leak_check_pro: Optional[bool] = None,
+        check_leaked_api_key: Optional[str] = None,
+        ip: Optional[str] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> WhatsAppEntry:
+        """Full WhatsApp lookup, with optional enrichments.
+
+        A number that isn't on WhatsApp resolves with ``exists=False`` (and
+        ``code="NUMBER_NOT_FOUND"``) — it does NOT raise. An invalid number
+        (400), auth failure (401/403), or server error (5xx) raises.
+        """
+        query: Dict[str, QueryValue] = {
+            "telegram": telegram,
+            "base64": base64,
+            "lookup": lookup,
+            "google": google,
+            "includeCarrier": include_carrier,
+            "ignoreProfilePic": ignore_profile_pic,
+            "includeUpdatedPictureHistory": include_updated_picture_history,
+            "geminiFaceAnalysis": gemini_face_analysis,
+            "reverseImageSearch": reverse_image_search,
+            "fullAiReport": full_ai_report,
+            "includeDeviceCount": include_device_count,
+            "onlyCheck": only_check,
+            "forceBypassCache": force_bypass_cache,
+            "bypassProfilePicCache": bypass_profile_pic_cache,
+            "useCache": use_cache,
+            "includeLeakCheckPro": include_leak_check_pro,
+            "checkLeakedApiKey": check_leaked_api_key,
+            "ip": ip,
+        }
+        return self.http.request(
+            self.config.live,
+            f"/number/{to_digits(number)}",
+            query=query,
+            allow404=True,
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def get_profile_no_picture(
+        self,
+        number: str,
+        *,
+        telegram: Optional[bool] = None,
+        lookup: Optional[bool] = None,
+        google: Optional[bool] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> WhatsAppEntry:
+        """Like :meth:`get_profile` but skips profile-picture processing."""
+        return self.http.request(
+            self.config.live,
+            f"/number/no_picture/{to_digits(number)}",
+            query={"telegram": telegram, "lookup": lookup, "google": google},
+            allow404=True,
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def get_last_picture(
+        self,
+        number: str,
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> PictureResult:
+        """The last stored profile picture as raw JPEG bytes.
+
+        Raises :class:`HttpError` with ``status=404`` when there is no picture.
+        """
+        res = self.http.request(
+            self.config.live,
+            f"/picture/{to_digits(number)}",
+            accept="bytes",
+            timeout=timeout,
+            retries=retries,
+        )
+        return PictureResult(
+            content=res.content, content_type=res.content_type or "image/jpeg"
+        )
+
+    def get_device_count(
+        self,
+        number: str,
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> DeviceCountResponse:
+        """Number of devices linked to the account, plus history."""
+        return self.http.request(
+            self.config.live,
+            f"/device_count/{to_digits(number)}",
+            allow404=True,
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def get_osint_info(
+        self,
+        number: str,
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> OsintInfoResponse:
+        """Device/business OSINT summary for a number."""
+        return self.http.request(
+            self.config.live,
+            f"/osint/info/{to_digits(number)}",
+            allow404=True,
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    # ── Breaches ────────────────────────────────────────────────────────
+
+    def get_phone_breaches(
+        self,
+        number: str,
+        *,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> PhoneBreachesResponse:
+        """Data-breach lookup via the built-in LeakCheck Pro integration."""
+        return self.http.request(
+            self.config.live,
+            f"/leakcheck/{to_digits(number)}",
+            query={"limit": limit, "offset": offset},
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def get_phone_breaches_external(
+        self,
+        number: str,
+        api_key: str,
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Data-breach lookup via the legacy checkleaked.cc service using your
+        own external API key."""
+        if not api_key or not api_key.strip():
+            raise ValidationError("api_key is required for get_phone_breaches_external")
+        return self.http.request(
+            self.config.live,
+            f"/check_leaks/{to_digits(number)}",
+            query={"apiKey": api_key},
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    # ── Search & Database ───────────────────────────────────────────────
+
+    def search(
+        self,
+        *,
+        page: Optional[int] = None,
+        limit: Optional[int] = None,
+        number: Optional[str] = None,
+        search: Optional[str] = None,
+        country_code: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        sort_order: Optional[str] = None,
+        has_profile_pic: Optional[bool] = None,
+        is_business: Optional[bool] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        include_count: Optional[bool] = None,
+        has_face_analysis: Optional[bool] = None,
+        face_gender: Optional[str] = None,
+        face_min_age: Optional[int] = None,
+        face_max_age: Optional[int] = None,
+        face_people_min: Optional[int] = None,
+        face_people_max: Optional[int] = None,
+        extra: Optional[Mapping[str, QueryValue]] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> PaginatedResponse:
+        """Advanced database search. Zero matches resolve to an empty page
+        (``success=False``, ``data.docs=[]``) rather than raising."""
+        query: Dict[str, QueryValue] = {
+            "page": page,
+            "limit": limit,
+            "number": number,
+            "search": search,
+            "countryCode": country_code,
+            "sortBy": sort_by,
+            "sortOrder": sort_order,
+            "dateFrom": date_from,
+            "dateTo": date_to,
+            "faceGender": face_gender,
+            "faceMinAge": face_min_age,
+            "faceMaxAge": face_max_age,
+            "facePeopleMin": face_people_min,
+            "facePeopleMax": face_people_max,
+            # filter booleans are serialized explicitly ("true"/"false") so a
+            # `False` filter is actually sent instead of being dropped:
+            "hasProfilePic": _tri(has_profile_pic),
+            "isBusiness": _tri(is_business),
+            "includeCount": _tri(include_count),
+            "hasFaceAnalysis": _tri(has_face_analysis),
+        }
+        if extra:
+            query.update(extra)
+        return self.http.request(
+            self.config.live,
+            "/phone-numbers/search",
+            query=query,
+            allow404=True,
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def search_google_maps(
+        self,
+        *,
+        latitude: float,
+        longitude: float,
+        radius: Optional[int] = None,
+        page: Optional[int] = None,
+        limit: Optional[int] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> ProximitySearchResponse:
+        """Find WhatsApp business numbers within a geographic radius."""
+        if not isinstance(latitude, (int, float)) or not isinstance(
+            longitude, (int, float)
+        ):
+            raise ValidationError(
+                "search_google_maps requires numeric latitude and longitude"
+            )
+        return self.http.request(
+            self.config.live,
+            "/phone-numbers/proximity/search",
+            query={
+                "latitude": latitude,
+                "longitude": longitude,
+                "radius": radius,
+                "page": page,
+                "limit": limit,
+            },
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def get_leaked_numbers_info(
+        self,
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> DriveFolderInfoResponse:
+        """Access to the full leaked-numbers dataset (Google Drive link).
+
+        **MEGA tier only** — lower tiers receive a 403 (:class:`AuthError`).
+        """
+        return self.http.request(
+            self.config.live, "/leaks/info", timeout=timeout, retries=retries
+        ).data
+
+    def download_entire_database(
+        self,
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> DriveFolderInfoResponse:
+        """Access to the full database backup (Google Drive link).
+
+        **MEGA tier only** — lower tiers receive a 403 (:class:`AuthError`).
+        """
+        return self.http.request(
+            self.config.live, "/backup/info", timeout=timeout, retries=retries
+        ).data
+
+    # ── Bulk ────────────────────────────────────────────────────────────
+
+    def bulk_check(
+        self,
+        numbers: Sequence[str],
+        *,
+        include_business: Optional[bool] = None,
+        no_ban_status: Optional[bool] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Live WhatsApp verification of many numbers at once (max 50)."""
+        listed = _normalize_list(numbers, to_digits, 50)
+        return self.http.request(
+            self.config.live,
+            "/bulk_check",
+            method="POST",
+            body={"numbers": listed, "includeBusiness": include_business},
+            query={"noBanStatus": no_ban_status, "includeBusiness": include_business},
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def bulk_check_db_basic(
+        self,
+        numbers: Sequence[str],
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> BulkDbResponse:
+        """Check many numbers against the database only (basic info, max 1000)."""
+        return self.http.request(
+            self.config.live,
+            "/phone-numbers/bulk-check/basic",
+            method="POST",
+            body={"numbers": _normalize_list(numbers, to_e164, 1000)},
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def bulk_check_db_full(
+        self,
+        numbers: Sequence[str],
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> BulkDbResponse:
+        """Check many numbers against the database only (full records, max 1000)."""
+        return self.http.request(
+            self.config.live,
+            "/phone-numbers/bulk-check/full",
+            method="POST",
+            body={"numbers": _normalize_list(numbers, to_e164, 1000), "fullInfo": True},
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    # ── Telegram ────────────────────────────────────────────────────────
+
+    def get_telegram_profile(
+        self,
+        phones: Union[str, Sequence[str]],
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> TelegramCheckResponse:
+        """Check whether one or more numbers are on Telegram (experimental)."""
+        items = [phones] if isinstance(phones, str) else list(phones)
+        joined = ",".join(to_digits(p) for p in items)
+        if not joined:
+            raise ValidationError("At least one phone is required")
+        return self.http.request(
+            self.config.live,
+            "/telegram/check",
+            query={"phones": joined},
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    # ── Carrier ─────────────────────────────────────────────────────────
+
+    def carrier_lookup(
+        self,
+        number: str,
+        *,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> CarrierLookupResponse:
+        """Carrier, line type and location for a number."""
+        return self.http.request(
+            self.config.live,
+            f"/carrier/{to_digits(number)}",
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def carrier_lookup_alt(
+        self,
+        number: str,
+        *,
+        page: Optional[int] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> CarrierAltResponse:
+        """Carrier data from an alternative source, with spam-report signals."""
+        return self.http.request(
+            self.config.live,
+            f"/phone_data/{to_digits(number)}",
+            query={"page": page},
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    # ── Cache-aware lookup (money saver) ────────────────────────────────
+
+    def check_cached(
+        self,
+        number: str,
+        *,
+        mode: str = "cacheFirst",
+        telegram: Optional[bool] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> WhatsAppEntry:
+        """Cheapest-first lookup.
+
+        - ``"cacheFirst"`` (default): read the cache/DB endpoint first, fall
+          back to a paid live check only on a true miss.
+        - ``"cacheOnly"``: cache only, never a live check.
+        - ``"live"``: always a fresh live check.
+
+        The returned entry carries ``_source`` (``"cache"`` or ``"live"``). An
+        authoritative cached "not on WhatsApp" record counts as a hit.
+        """
+        digits = to_digits(number)
+
+        if mode == "live":
+            data = self.get_profile(
+                number, telegram=telegram, timeout=timeout, retries=retries
+            )
+            return _tag(data, "live")
+
+        res = self.http.request(
+            self.config.cache,
+            f"/number_cache/{digits}",
+            query={"telegram": telegram},
+            allow404=True,
+            timeout=timeout,
+            retries=retries,
+        )
+        body = res.data
+        if _is_real_record(body) and not _is_cache_miss(body):
+            return _tag(body, "cache")
+
+        if mode == "cacheOnly":
+            miss = body if isinstance(body, dict) else {}
+            return _tag({"number": digits, "exists": False, **miss}, "cache")
+
+        data = self.get_profile(
+            number, telegram=telegram, timeout=timeout, retries=retries
+        )
+        return _tag(data, "live")
+
+
+# ── helpers ─────────────────────────────────────────────────────────────
+
+
+def _tri(value: Optional[bool]) -> Optional[str]:
+    """Serialize a filter boolean explicitly ('true'/'false'), or drop if None."""
+    if value is None:
+        return None
+    return "true" if value else "false"
+
+
+def _normalize_list(
+    numbers: Sequence[str], normalize: Any, max_len: int
+) -> List[str]:
+    if not isinstance(numbers, (list, tuple)) or len(numbers) == 0:
+        raise ValidationError("numbers must be a non-empty list")
+    if len(numbers) > max_len:
+        raise ValidationError(
+            f"Too many numbers: {len(numbers)} (max {max_len} per request)"
+        )
+    return [normalize(n) for n in numbers]
+
+
+def _tag(entry: Any, source: str) -> WhatsAppEntry:
+    base: Dict[str, Any] = dict(entry) if isinstance(entry, dict) else {}
+    base["_source"] = source
+    return base  # type: ignore[return-value]
+
+
+def _is_real_record(data: Any) -> bool:
+    """True when the body carries an actual record (not a bare miss marker)."""
+    if not isinstance(data, dict):
+        return False
+    return isinstance(data.get("number"), str) or "exists" in data
+
+
+def _is_cache_miss(data: Any) -> bool:
+    """True only for a genuine ``NOT_IN_DATABASE`` miss (not an authoritative
+    ``NUMBER_NOT_FOUND`` record)."""
+    if not isinstance(data, dict):
+        return True
+    code = data.get("code")
+    return isinstance(code, str) and bool(_NOT_IN_DATABASE.search(code))

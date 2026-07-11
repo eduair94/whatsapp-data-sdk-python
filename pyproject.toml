@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "whatsapp-data-sdk"
+version = "1.0.0"
+description = "Typed Python client for the WhatsApp Data API (checkleaked.cc / RapidAPI): profile info, phone breaches, carrier lookup, Telegram, OSINT, bulk checks and a money-saving cache-first lookup."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "Eduardo Airaudo", email = "airaudoeduardo@gmail.com" }]
+keywords = [
+    "whatsapp", "osint", "phone", "lookup", "carrier", "breach",
+    "leak", "telegram", "rapidapi", "checkleaked", "sdk",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+dependencies = ["requests>=2.25"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "mypy>=1.8", "types-requests", "build", "twine"]
+
+[project.urls]
+Homepage = "https://whatsapp.checkleaked.cc"
+Repository = "https://github.com/eduair94/whatsapp-data-sdk-python"
+Issues = "https://github.com/eduair94/whatsapp-data-sdk-python/issues"
+Changelog = "https://github.com/eduair94/whatsapp-data-sdk-python/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/whatsapp_data_sdk"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+# Responses are dynamically-parsed JSON; methods intentionally return the
+# parsed body typed as its TypedDict shape.
+warn_return_any = false
+files = ["src"]
