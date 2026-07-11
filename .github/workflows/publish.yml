@@ -24,6 +24,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --upgrade build
       - run: python -m build
+      # Trusted Publishing (OIDC): no token needed once this repo + publish.yml
+      # are registered as a trusted publisher on PyPI. To use an API token
+      # instead, add `with: { password: ${{ secrets.PYPI_API_TOKEN }} }` below.
       - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
