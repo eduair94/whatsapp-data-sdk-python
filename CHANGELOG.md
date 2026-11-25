@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- `search_facebook_leak(...)` — `GET /facebook-leak/search`: search the 2019 Facebook leak by name, email, location, workplace or phone number (`q`, `field`, `number`, `country_code`, `gender`, `has_email`, `whatsapp`, `page`, `limit`), each row crossed with the WhatsApp cache. Direct API keys only; on RapidAPI the API answers 403 (`AuthError`). New `TypedDict`s `FacebookLeakSearchResponse`, `FacebookLeakSearchPage`, `FacebookLeakSearchItem`, `FacebookLeakWhatsAppSummary`, `FacebookLeakBusiness`.
+- WhatsApp username: `WhatsAppEntry["username"]` (the @handle, present only where WhatsApp offers usernames and the account set one); `search` takes `username` (handle or leading part, case-insensitive, leading `@` ignored) and `has_username` (sent explicitly as `true`/`false`).
+
 ## 1.0.0
 
 - Initial release — Python port of the `whatsapp-data-sdk` npm package, with the same 17 endpoints and behavior.
