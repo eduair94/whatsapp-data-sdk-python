@@ -14,6 +14,7 @@ from .types import (
     CarrierLookupResponse,
     DeviceCountResponse,
     DriveFolderInfoResponse,
+    FacebookLeakSearchResponse,
     OsintInfoResponse,
     PaginatedResponse,
     PhoneBreachesResponse,
@@ -268,12 +269,22 @@ class WhatsAppDataClient:
         face_max_age: Optional[int] = None,
         face_people_min: Optional[int] = None,
         face_people_max: Optional[int] = None,
+        username: Optional[str] = None,
+        has_username: Optional[bool] = None,
         extra: Optional[Mapping[str, QueryValue]] = None,
         timeout: Optional[float] = None,
         retries: Optional[int] = None,
     ) -> PaginatedResponse:
         """Advanced database search. Zero matches resolve to an empty page
-        (``success=False``, ``data.docs=[]``) rather than raising."""
+        (``success=False``, ``data.docs=[]``) rather than raising.
+
+        ``username`` filters by WhatsApp username: the whole handle or its
+        leading part (``"frog"`` matches ``Frogdog_``), case-insensitive, a
+        leading ``@`` ignored; it matches only the dedicated username, never a
+        display name. ``has_username=True`` keeps only numbers that have a
+        username (``False``: only numbers without one); the API ignores it when
+        ``username`` is given. Most records have no username.
+        """
         query: Dict[str, QueryValue] = {
             "page": page,
             "limit": limit,
@@ -289,8 +300,10 @@ class WhatsAppDataClient:
             "faceMaxAge": face_max_age,
             "facePeopleMin": face_people_min,
             "facePeopleMax": face_people_max,
+            "username": username,
             # filter booleans are serialized explicitly ("true"/"false") so a
             # `False` filter is actually sent instead of being dropped:
+            "hasUsername": _tri(has_username),
             "hasProfilePic": _tri(has_profile_pic),
             "isBusiness": _tri(is_business),
             "includeCount": _tri(include_count),
@@ -332,6 +345,76 @@ class WhatsAppDataClient:
                 "latitude": latitude,
                 "longitude": longitude,
                 "radius": radius,
+                "page": page,
+                "limit": limit,
+            },
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def search_facebook_leak(
+        self,
+        *,
+        q: Optional[str] = None,
+        field: Optional[str] = None,
+        number: Optional[str] = None,
+        country_code: Optional[str] = None,
+        gender: Optional[str] = None,
+        has_email: Optional[bool] = None,
+        whatsapp: Optional[bool] = None,
+        page: Optional[int] = None,
+        limit: Optional[int] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> FacebookLeakSearchResponse:
+        """Search the 2019 Facebook leak by name, email, location, workplace or
+        phone number. ``GET /facebook-leak/search``
+
+        - ``q``: free text, up to 200 characters and 8 words; every word is
+          matched literally, a trailing ``*`` matches a prefix of 3+
+          characters. A value that is only a phone number is treated as
+          ``number``. Omit it to browse what the filters allow, in
+          phone-number order.
+        - ``field``: ``"name"`` | ``"email"`` | ``"location"`` | ``"work"`` —
+          match ``q`` against one column group only.
+        - ``number``: exact lookup with country code (8-15 digits); takes
+          precedence over ``q``.
+        - ``country_code`` (ISO 3166-1 alpha-2), ``gender`` (``"male"`` |
+          ``"female"``), ``has_email`` (only records with an email).
+        - ``whatsapp``: cross each row with the WhatsApp cache (API default
+          ``True``; cache-only, never a live lookup). ``False`` skips it.
+        - ``page`` (>= 1) and ``limit`` (1-100, default 25);
+          ``page * limit`` may not exceed 10,000.
+
+        One credit per successful page. Out-of-range values are refused with a
+        400, not clamped.
+
+        **Direct API keys only** (the default ``proxy`` transport). It is not
+        available on RapidAPI: on the ``rapidapi`` transport the API answers
+        403 (``ENDPOINT_UNAVAILABLE``), raised as :class:`AuthError`.
+
+        Errors carry the API's ``code`` in ``err.body["code"]``: 400
+        :class:`HttpError` (``INVALID_PARAMETER``, ``INVALID_NUMBER``,
+        ``INVALID_QUERY``); 429 :class:`RateLimitError` (``RATE_LIMITED``,
+        30/min and 2,000/day per key, ``retry_after_ms`` from Retry-After);
+        502 ``UPSTREAM_ERROR``, 503 ``BUSY`` and 504 ``TOO_BROAD`` (add words,
+        a ``field`` or ``country_code``) as :class:`HttpError`. Like every 5xx
+        on a GET those are retried per ``retries``; pass ``retries=0`` to fail
+        fast.
+        """
+        return self.http.request(
+            self.config.live,
+            "/facebook-leak/search",
+            query={
+                "q": q,
+                "field": field,
+                "number": number,
+                "countryCode": country_code,
+                "gender": gender,
+                # sent explicitly ("true"/"false"): whatsapp defaults to true
+                # on the API, so a False must reach it.
+                "hasEmail": _tri(has_email),
+                "whatsapp": _tri(whatsapp),
                 "page": page,
                 "limit": limit,
             },

@@ -49,6 +49,9 @@ class WhatsAppEntry(TypedDict, total=False):
     base64image: str
     md5Image: str
     name: str
+    #: WhatsApp username (the @handle). Present only where WhatsApp has rolled
+    #: out usernames and only when the account set one; most records have none.
+    username: str
     type: str
     deviceCount: int
     pictureHistory: List[Dict[str, Any]]
@@ -210,6 +213,69 @@ class PaginatedResponse(TypedDict, total=False):
 class ProximitySearchResponse(TypedDict, total=False):
     success: bool
     data: Dict[str, Any]
+
+
+class FacebookLeakBusiness(TypedDict, total=False):
+    """Business details from the WhatsApp record of a Facebook leak row."""
+
+    name: str
+    description: str
+    email: str
+    website: str  # websites joined with "; "
+    address: str
+    categories: str  # category names joined with ", "
+
+
+class FacebookLeakWhatsAppSummary(TypedDict, total=False):
+    """What the WhatsApp cache holds for a Facebook leak row's number."""
+
+    status: str  # "found" (a WhatsApp account) | "notOnWhatsapp" (checked, no account)
+    name: str
+    #: WhatsApp username (@handle), where WhatsApp offers usernames and the
+    #: account set one.
+    username: str
+    about: str
+    countryCode: str
+    isBusiness: bool
+    isEnterprise: bool
+    photoUrl: str  # archived profile photo
+    checkedAt: str  # ISO 8601, when the number was last checked on WhatsApp
+    business: FacebookLeakBusiness
+
+
+class FacebookLeakSearchItem(TypedDict, total=False):
+    """One row of :meth:`WhatsAppDataClient.search_facebook_leak`."""
+
+    number: str  # digits only, no "+"
+    e164: str  # "+" and digits
+    regionCode: str
+    fbId: str
+    firstName: str
+    lastName: str
+    gender: str
+    #: Remaining leak fields (location, region, relationshipStatus, company,
+    #: email, birthdate, ...).
+    other: Dict[str, str]
+    facebookProfile: str  # https://facebook.com/profile.php?id=...
+    #: The WhatsApp cache's record for the number. Absent when the number was
+    #: never checked on WhatsApp, or the cross-reference was skipped
+    #: (``whatsapp=False``) or unavailable (see ``whatsappAvailable``).
+    whatsapp: FacebookLeakWhatsAppSummary
+
+
+class FacebookLeakSearchPage(TypedDict, total=False):
+    docs: List[FacebookLeakSearchItem]
+    totalDocs: int  # total matches, at most 10,000
+    capped: bool  # True when there are more matches than totalDocs
+    page: int
+    limit: int
+    #: False when the WhatsApp cross-reference was skipped or could not be read.
+    whatsappAvailable: bool
+
+
+class FacebookLeakSearchResponse(TypedDict, total=False):
+    success: bool
+    data: FacebookLeakSearchPage
 
 
 class DriveFolder(TypedDict, total=False):

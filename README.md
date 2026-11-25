@@ -77,7 +77,9 @@ client.get_phone_breaches_external(number, api_key="...")        # your checklea
 
 # Search & database
 client.search(country_code="UY", is_business=True, limit=20)     # Search
+client.search(username="frog")                                   # by WhatsApp username (see below)
 client.search_google_maps(latitude=-34.9, longitude=-56.16, radius=2000)  # Search in Google Maps
+client.search_facebook_leak(q="jane doe", field="name")          # Facebook leak search (direct keys only, see below)
 client.get_leaked_numbers_info()                                 # Leaked Numbers (500M) -> Drive link (MEGA tier)
 client.download_entire_database()                                # Download the Entire DB -> Drive link (MEGA tier)
 
@@ -92,6 +94,61 @@ client.get_telegram_profile(["num1", "num2"])
 client.carrier_lookup(number)                                    # Carrier Lookup
 client.carrier_lookup_alt(number, page=2)                        # Carrier Lookup Alternative
 ```
+
+### WhatsApp username
+
+Profiles and search rows carry `username` (the WhatsApp @handle) where WhatsApp
+has rolled out usernames and the account set one — most records have none.
+`search` can filter on it:
+
+```python
+# Handle or its leading part; case-insensitive, a leading "@" is ignored.
+# Matches only the username, never a display name.
+page = client.search(username="frog")
+print([d.get("username") for d in page["data"]["docs"]])  # e.g. ["Frogdog_"]
+
+# Only numbers that have a username (False = only numbers without one)
+client.search(country_code="US", has_username=True)
+```
+
+### Facebook leak search
+
+`search_facebook_leak()` searches the 2019 Facebook leak by name, email,
+location, workplace or phone number. Each row is crossed with the WhatsApp
+cache by number (`row["whatsapp"]`: profile, username, business details, or
+`status: "notOnWhatsapp"`) — a cache read only, never a live lookup.
+
+```python
+res = client.search_facebook_leak(
+    q="jane doe",       # <= 8 words, literal match; trailing * = prefix (3+ chars)
+    field="name",       # "name" | "email" | "location" | "work"
+    country_code="US",
+    limit=25,           # 1-100; page * limit <= 10,000
+)
+for row in res["data"]["docs"]:
+    wa = row.get("whatsapp", {})
+    print(row["e164"], row.get("firstName"), row.get("lastName"), wa.get("status"), wa.get("username"))
+print(res["data"]["totalDocs"], res["data"]["capped"])
+
+# Exact number lookup (takes precedence over q); skip the WhatsApp cross-reference
+client.search_facebook_leak(number="15551234567", whatsapp=False)
+```
+
+Other filters: `gender` (`"male"` | `"female"`), `has_email`, `page`. One
+credit per successful page.
+
+- **Direct API keys only** (default `proxy` transport). Not available on
+  RapidAPI: with `transport="rapidapi"` it answers 403
+  (`ENDPOINT_UNAVAILABLE`) → `AuthError`.
+- Out-of-range values are refused with 400 (`INVALID_PARAMETER`,
+  `INVALID_NUMBER`, `INVALID_QUERY`), not clamped → `HttpError`.
+- 429 `RATE_LIMITED` (30/min and 2,000/day per key) → `RateLimitError` with
+  `retry_after_ms`.
+- 502 `UPSTREAM_ERROR`, 503 `BUSY`, 504 `TOO_BROAD` (add words, a `field` or
+  `country_code`) → `HttpError`, retried like any 5xx GET; pass `retries=0` to
+  fail fast.
+
+The API's error code is in `err.body["code"]`.
 
 ## "Not found" resolves — it does not raise
 

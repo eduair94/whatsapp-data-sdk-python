@@ -1,3 +1,5 @@
+from urllib.parse import parse_qsl, urlsplit
+
 import pytest
 import requests
 
@@ -117,6 +119,170 @@ def test_search_sends_false_booleans_and_no_config_leak():
     url = s.calls[0]["url"]
     assert "isBusiness=false" in url and "hasProfilePic=true" in url
     assert "timeout" not in url and "retries" not in url
+
+
+def _query(url: str) -> dict:
+    return dict(parse_qsl(urlsplit(url).query))
+
+
+def test_search_username_filters():
+    client, s = make([{"json": {"success": True, "data": {"docs": []}}}])
+    client.search(username="@frog", has_username=True)
+    assert _query(s.calls[0]["url"]) == {"username": "@frog", "hasUsername": "true"}
+
+    client2, s2 = make([{"json": {"success": True, "data": {"docs": []}}}])
+    client2.search(has_username=False)
+    assert _query(s2.calls[0]["url"]) == {"hasUsername": "false"}
+
+
+def test_username_on_search_rows_and_profile():
+    row = {"number": "14155552671", "exists": True, "username": "frogdog_"}
+    client, _ = make([{"json": {"success": True, "data": {"docs": [row]}}}, {"json": row}])
+    page = client.search(username="frog")
+    assert page["data"]["docs"][0]["username"] == "frogdog_"
+    assert client.get_profile("14155552671")["username"] == "frogdog_"
+
+
+# ── facebook leak search ─────────────────────────────────────────────────
+
+FB_PAGE = {
+    "success": True,
+    "data": {
+        "docs": [
+            {
+                "number": "15551234567",
+                "e164": "+15551234567",
+                "regionCode": "US",
+                "fbId": "100001",
+                "firstName": "Jane",
+                "lastName": "Doe",
+                "gender": "female",
+                "other": {"location": "Austin, Texas"},
+                "facebookProfile": "https://facebook.com/profile.php?id=100001",
+                "whatsapp": {
+                    "status": "found",
+                    "name": "Jane",
+                    "username": "janedoe",
+                    "isBusiness": True,
+                    "checkedAt": "2026-11-20T10:00:00.000Z",
+                    "business": {"name": "Jane Co", "categories": "Bakery, Cafe"},
+                },
+            },
+            {"number": "15557654321", "e164": "+15557654321", "whatsapp": {"status": "notOnWhatsapp"}},
+        ],
+        "totalDocs": 2,
+        "capped": False,
+        "page": 1,
+        "limit": 25,
+        "whatsappAvailable": True,
+    },
+}
+
+
+def test_facebook_leak_search_path_and_filters():
+    client, s = make([{"json": FB_PAGE}])
+    res = client.search_facebook_leak(
+        q="jane doe",
+        field="name",
+        country_code="US",
+        gender="female",
+        has_email=True,
+        page=2,
+        limit=50,
+    )
+    call = s.calls[0]
+    assert call["method"] == "GET"
+    assert call["url"].split("?")[0] == "https://whatsapp-proxy.checkleaked.cc/facebook-leak/search"
+    assert call["headers"]["x-rapidapi-key"] == "test-key"
+    assert _query(call["url"]) == {
+        "q": "jane doe",
+        "field": "name",
+        "countryCode": "US",
+        "gender": "female",
+        "hasEmail": "true",
+        "page": "2",
+        "limit": "50",
+    }
+    assert res["data"]["totalDocs"] == 2
+    assert res["data"]["whatsappAvailable"] is True
+    first = res["data"]["docs"][0]
+    assert first["whatsapp"]["status"] == "found"
+    assert first["whatsapp"]["username"] == "janedoe"
+    assert first["whatsapp"]["business"]["categories"] == "Bakery, Cafe"
+    assert res["data"]["docs"][1]["whatsapp"]["status"] == "notOnWhatsapp"
+
+
+def test_facebook_leak_sends_false_booleans_explicitly():
+    client, s = make([{"json": FB_PAGE}])
+    client.search_facebook_leak(number="15551234567", whatsapp=False, has_email=False)
+    assert _query(s.calls[0]["url"]) == {
+        "number": "15551234567",
+        "whatsapp": "false",
+        "hasEmail": "false",
+    }
+
+
+def test_facebook_leak_no_params_and_no_config_leak():
+    client, s = make([{"json": FB_PAGE}])
+    client.search_facebook_leak()
+    assert s.calls[0]["url"] == "https://whatsapp-proxy.checkleaked.cc/facebook-leak/search"
+
+    client2, s2 = make([{"json": FB_PAGE}])
+    client2.search_facebook_leak(q="doe", timeout=5.0, retries=0)
+    assert s2.calls[0]["url"] == "https://whatsapp-proxy.checkleaked.cc/facebook-leak/search?q=doe"
+    assert s2.calls[0]["timeout"] == 5.0
+
+
+def test_facebook_leak_400_is_http_error_with_code():
+    body = {"success": False, "code": "INVALID_PARAMETER", "error": "limit must be between 1 and 100."}
+    client, s = make([{"status": 400, "json": body}])
+    with pytest.raises(HttpError) as ei:
+        client.search_facebook_leak(limit=500)
+    assert ei.value.status == 400
+    assert ei.value.body["code"] == "INVALID_PARAMETER"
+    assert len(s.calls) == 1  # 4xx is not retried
+
+
+def test_facebook_leak_rapidapi_403_is_auth_error():
+    body = {"success": False, "code": "ENDPOINT_UNAVAILABLE", "error": "direct API key only"}
+    client, s = make([{"status": 403, "json": body}], transport="rapidapi")
+    with pytest.raises(AuthError) as ei:
+        client.search_facebook_leak(q="doe")
+    assert ei.value.status == 403
+    assert ei.value.body["code"] == "ENDPOINT_UNAVAILABLE"
+    assert s.calls[0]["url"].endswith(".p.rapidapi.com/facebook-leak/search?q=doe")
+
+
+def test_facebook_leak_429_rate_limit_with_retry_after():
+    body = {"success": False, "code": "RATE_LIMITED", "error": "slow down"}
+    client, _ = make(
+        [{"status": 429, "json": body, "headers": {"retry-after": "12"}}], retries=0
+    )
+    with pytest.raises(RateLimitError) as ei:
+        client.search_facebook_leak(q="doe")
+    assert ei.value.retry_after_ms == 12000
+    assert ei.value.body["code"] == "RATE_LIMITED"
+
+
+def test_facebook_leak_504_too_broad_no_retry_when_retries_0():
+    body = {"success": False, "code": "TOO_BROAD", "error": "Too many matches"}
+    client, s = make([{"status": 504, "json": body}])
+    with pytest.raises(HttpError) as ei:
+        client.search_facebook_leak(q="john", retries=0)
+    assert ei.value.status == 504
+    assert ei.value.body["code"] == "TOO_BROAD"
+    assert len(s.calls) == 1
+
+
+def test_facebook_leak_503_busy_retried_like_any_5xx_get():
+    busy = {"success": False, "code": "BUSY", "error": "busy"}
+    client, s = make(
+        [{"status": 503, "json": busy, "headers": {"retry-after": "5"}}, {"json": FB_PAGE}],
+        retry_delay=0.001,
+    )
+    res = client.search_facebook_leak(q="doe")
+    assert res["success"] is True
+    assert len(s.calls) == 2
 
 
 # ── checkCached ──────────────────────────────────────────────────────────
