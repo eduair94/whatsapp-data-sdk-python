@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- `transport="rapidapi"`: the live host is now `whatsapp-number-validator18.p.rapidapi.com` (`RAPIDAPI_LIVE_HOST`). RapidAPI removed the `wp-data.p.rapidapi.com` listing in November 2026, so earlier versions no longer answer on that transport unless you pass `rapidapi_host`. The cache host (`wp-data-db-only.p.rapidapi.com`) and the default `proxy` transport are unchanged.
+- Docs: since 2026-11-26 the validator listing returns the same records as a direct key, including the `linkedin` flag. Only `search_facebook_leak`, `search_linkedin`, `get_leaked_numbers_info` and `download_entire_database` are refused there, and the face-analysis, reverse-image and AI-report options are ignored.
+- CI: Python 3.8 and 3.9 run on ubuntu-24.04 (ubuntu-latest no longer ships them); one failing version no longer cancels the rest.
+
 ## 1.2.0
 
 - `search_linkedin(...)` — `GET /linkedin/search`: search the LinkedIn profile dataset by words (`q`), filters (`country`, `industry`, `job_role`, `company_size`, `salary`, `company`, `has`) or phone number (`number`), with cursor paging (`cursor` / `data["nextCursor"]`), `limit` and `whatsapp`. Each profile is crossed with the WhatsApp cache by number (`whatsapp`, cache-only — never a live lookup) unless `whatsapp=False`. Direct API keys only; on RapidAPI the API answers 403 (`AuthError`). New `TypedDict`s `LinkedInSearchResponse`, `LinkedInSearchPage`, `LinkedInSearchItem`, `LinkedInProfile`, `LinkedInWhatsAppInfo`, `LinkedInWhatsAppNumber`, `LinkedInWhatsAppSummary`.

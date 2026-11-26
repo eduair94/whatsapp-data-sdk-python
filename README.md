@@ -38,13 +38,24 @@ Your key is always sent in `x-rapidapi-key`. Choose where requests go with `tran
 | `transport`        | Live host                       | Cache / DB-only host              |
 | ------------------ | ------------------------------- | --------------------------------- |
 | `"proxy"` (default)| `whatsapp-proxy.checkleaked.cc` | same host, `/number_cache` path   |
-| `"rapidapi"`       | `wp-data.p.rapidapi.com`        | `wp-data-db-only.p.rapidapi.com`  |
+| `"rapidapi"`       | `whatsapp-number-validator18.p.rapidapi.com` | `wp-data-db-only.p.rapidapi.com` |
 
 ```python
 client = WhatsAppDataClient(api_key="RAPIDAPI_KEY", transport="rapidapi")
 ```
 
 Override URLs/hosts via `base_url`, `cache_base_url`, `rapidapi_host`, `rapidapi_cache_host`.
+
+> **RapidAPI live host = the "Whatsapp Number Validator" listing.** The former
+> `wp-data.p.rapidapi.com` listing was removed from RapidAPI in November 2026,
+> and SDK versions before 1.2.1 still default to it. Since 2026-11-26 the
+> validator listing returns the same records as a direct API key: display
+> name, about, photos, business data, carrier, Telegram, Google, breaches and
+> the `linkedin` flag, with bulk checks and searches. Still refused there:
+> `search_facebook_leak`, `search_linkedin`, `get_leaked_numbers_info` and
+> `download_entire_database`. The `gemini_face_analysis`,
+> `reverse_image_search` and `full_ai_report` options are ignored. Use the
+> default `proxy` transport with a direct API key for those.
 
 ## 💸 Cache-first lookups (save money)
 
@@ -220,8 +231,8 @@ elif li:
 
 A miss, or an index that is unavailable, answers `{"error": ..., "success": None}`;
 the lookup itself never fails because of it. Available on the direct API (the
-default `proxy` transport) and the RapidAPI "WP Data" / "WP Data DB Only"
-listings; the "Number Validator" listing does not return it.
+default `proxy` transport) and the RapidAPI "Number Validator" (since
+2026-11-26) and "WP Data DB Only" listings.
 
 ## "Not found" resolves — it does not raise
 

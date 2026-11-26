@@ -36,8 +36,8 @@ class WhatsAppDataClient:
     >>> profile = client.get_profile("59898297150")
 
     The default ``proxy`` transport talks to ``whatsapp-proxy.checkleaked.cc``.
-    Pass ``transport="rapidapi"`` to use the ``wp-data`` / ``wp-data-db-only``
-    RapidAPI hosts instead. Every method also accepts ``timeout`` and
+    Pass ``transport="rapidapi"`` to use the RapidAPI hosts instead
+    (``whatsapp-number-validator18`` live, ``wp-data-db-only`` cache). Every method also accepts ``timeout`` and
     ``retries`` for per-call tuning.
     """
 
@@ -111,8 +111,7 @@ class WhatsAppDataClient:
         ``{"error": "...", "success": None}`` on a miss or while the index is
         unavailable (the lookup itself never fails because of it). Returned by
         the direct API (the default ``proxy`` transport) and by the RapidAPI
-        "WP Data" / "WP Data DB Only" listings, not by the "Number Validator"
-        listing.
+        "Number Validator" (since 2026-11-26) and "WP Data DB Only" listings.
         """
         query: Dict[str, QueryValue] = {
             "telegram": telegram,

@@ -589,8 +589,8 @@ def test_rapidapi_routes_cache_and_live():
 
     client2, s2 = make([{"json": {}}], transport="rapidapi")
     client2.get_profile("59898297150")
-    assert s2.calls[0]["url"] == "https://wp-data.p.rapidapi.com/number/59898297150"
-    assert s2.calls[0]["headers"]["x-rapidapi-host"] == "wp-data.p.rapidapi.com"
+    assert s2.calls[0]["url"] == "https://whatsapp-number-validator18.p.rapidapi.com/number/59898297150"
+    assert s2.calls[0]["headers"]["x-rapidapi-host"] == "whatsapp-number-validator18.p.rapidapi.com"
 
 
 # ── errors / retries ─────────────────────────────────────────────────────

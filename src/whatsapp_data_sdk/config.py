@@ -8,9 +8,9 @@ from typing import Any, Optional
 from .errors import ValidationError
 
 PROXY_BASE_URL = "https://whatsapp-proxy.checkleaked.cc"
-RAPIDAPI_LIVE_HOST = "wp-data.p.rapidapi.com"
+RAPIDAPI_LIVE_HOST = "whatsapp-number-validator18.p.rapidapi.com"
 RAPIDAPI_CACHE_HOST = "wp-data-db-only.p.rapidapi.com"
-DEFAULT_USER_AGENT = "whatsapp-data-sdk-python/1.2.0 (+https://pypi.org/project/whatsapp-data-sdk/)"
+DEFAULT_USER_AGENT = "whatsapp-data-sdk-python/1.2.1 (+https://pypi.org/project/whatsapp-data-sdk/)"
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ def resolve_config(
 
     - ``"proxy"`` (default): the ``whatsapp-proxy.checkleaked.cc`` reverse proxy
       (one base URL; the cache lookup differs by path).
-    - ``"rapidapi"``: live traffic to ``wp-data.p.rapidapi.com`` and cache/DB-only
+    - ``"rapidapi"``: live traffic to ``whatsapp-number-validator18.p.rapidapi.com`` and cache/DB-only
       traffic to ``wp-data-db-only.p.rapidapi.com`` (sets ``x-rapidapi-host``).
     """
     if not isinstance(api_key, str) or not api_key.strip():
