@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- `search_linkedin(...)` — `GET /linkedin/search`: search the LinkedIn profile dataset by words (`q`), filters (`country`, `industry`, `job_role`, `company_size`, `salary`, `company`, `has`) or phone number (`number`), with cursor paging (`cursor` / `data["nextCursor"]`), `limit` and `whatsapp`. Each profile is crossed with the WhatsApp cache by number (`whatsapp`, cache-only — never a live lookup) unless `whatsapp=False`. Direct API keys only; on RapidAPI the API answers 403 (`AuthError`). New `TypedDict`s `LinkedInSearchResponse`, `LinkedInSearchPage`, `LinkedInSearchItem`, `LinkedInProfile`, `LinkedInWhatsAppInfo`, `LinkedInWhatsAppNumber`, `LinkedInWhatsAppSummary`.
+- `get_profile` takes `linkedin=True` (sent as `linkedin=1`) to add the LinkedIn profiles (at most 3) whose phone matches the number: `WhatsAppEntry["linkedin"]` is `{"success": True, "profiles": [...], "count": n}` or `{"error": "...", "success": None}` (`LinkedInLookupResult`). Returned by the direct API and the RapidAPI WP Data / DB Only listings, not by the Number Validator listing.
+- Query encoding: a list or tuple query value is now sent as the key repeated per item (`has=phones&has=emails`); an empty list is omitted.
+
 ## 1.1.0
 
 - `search_facebook_leak(...)` — `GET /facebook-leak/search`: search the 2019 Facebook leak by name, email, location, workplace or phone number (`q`, `field`, `number`, `country_code`, `gender`, `has_email`, `whatsapp`, `page`, `limit`), each row crossed with the WhatsApp cache. Direct API keys only; on RapidAPI the API answers 403 (`AuthError`). New `TypedDict`s `FacebookLeakSearchResponse`, `FacebookLeakSearchPage`, `FacebookLeakSearchItem`, `FacebookLeakWhatsAppSummary`, `FacebookLeakBusiness`.
