@@ -60,6 +60,11 @@ class WhatsAppEntry(TypedDict, total=False):
     faceAnalysis: Dict[str, Any]
     carrier: Dict[str, Any]
     telegram: Dict[str, Any]
+    #: LinkedIn profiles matching the number, present when the profile lookup
+    #: requested ``linkedin=True``. Branch on ``success``: ``True`` = ``profiles``
+    #: (at most 3) and ``count``; ``None`` = ``error`` (no match, or the index is
+    #: unavailable).
+    linkedin: LinkedInLookupResult
     distance: float
     # cache-aware lookups add this:
     _source: str  # "cache" | "live"
@@ -276,6 +281,95 @@ class FacebookLeakSearchPage(TypedDict, total=False):
 class FacebookLeakSearchResponse(TypedDict, total=False):
     success: bool
     data: FacebookLeakSearchPage
+
+
+class LinkedInProfile(TypedDict, total=False):
+    """A LinkedIn profile, as returned by the ``linkedin`` profile-lookup flag
+    and by :meth:`WhatsAppDataClient.search_linkedin`. Any field can be
+    ``None`` when the source has no value."""
+
+    linkedinUrl: Optional[str]
+    fullName: Optional[str]
+    firstName: Optional[str]
+    lastName: Optional[str]
+    jobTitle: Optional[str]
+    company: Optional[str]
+    industry: Optional[str]
+    country: Optional[str]
+    location: Optional[str]
+    skills: Optional[str]
+    summary: Optional[str]
+    #: Further source columns as the index stores them (snake_case), e.g.
+    #: ``emails``, ``phones``, ``mobile``, ``gender``, ``job_start_date``,
+    #: ``company_website``, ``facebook_url``, ``twitter_url``, ``github_url``,
+    #: ``locality``, ``region``.
+    details: Optional[Dict[str, Any]]
+
+
+class LinkedInLookupResult(TypedDict, total=False):
+    """``WhatsAppEntry["linkedin"]`` — present when :meth:`get_profile` was
+    called with ``linkedin=True``. Branch on ``success``:
+
+    - ``True``: ``profiles`` (at most 3) and ``count``.
+    - ``None``: ``error`` (e.g. ``"No LinkedIn profile for this number"``).
+      The lookup itself still succeeds.
+    """
+
+    success: Optional[bool]
+    profiles: List[LinkedInProfile]
+    count: int
+    error: str
+
+
+#: What the WhatsApp cache holds for a number of a LinkedIn profile. Same shape
+#: as :class:`FacebookLeakWhatsAppSummary`.
+LinkedInWhatsAppSummary = FacebookLeakWhatsAppSummary
+
+
+class LinkedInWhatsAppNumber(TypedDict, total=False):
+    """One phone number of a LinkedIn profile, crossed with the WhatsApp cache."""
+
+    number: str  # the profile's number, E.164 ("+" and digits)
+    #: ``"found"`` (a WhatsApp account) | ``"notOnWhatsapp"`` (checked, no
+    #: account) | ``"absent"`` (the number was never checked on WhatsApp).
+    status: str
+    summary: LinkedInWhatsAppSummary  # absent when status is "absent"
+
+
+class LinkedInWhatsAppInfo(TypedDict, total=False):
+    """The WhatsApp cross-reference of a :class:`LinkedInSearchItem`."""
+
+    checked: bool  # at least one number has a record in the WhatsApp dataset
+    onWhatsapp: bool  # at least one number has a WhatsApp account
+    numbers: List[LinkedInWhatsAppNumber]
+
+
+class LinkedInSearchItem(LinkedInProfile, total=False):
+    """One row of :meth:`WhatsAppDataClient.search_linkedin`."""
+
+    id: int  # the profile's id in the dataset (the paging cursor is the last id of a page)
+    #: Absent when the profile has no valid phone number, or the cross-reference
+    #: was skipped (``whatsapp=False``) or unavailable (see ``whatsappAvailable``).
+    whatsapp: LinkedInWhatsAppInfo
+
+
+class LinkedInSearchPage(TypedDict, total=False):
+    docs: List[LinkedInSearchItem]
+    #: Number of matches; a lower bound when ``capped`` is True. ``None`` when
+    #: the service gave none.
+    totalDocs: Optional[int]
+    capped: bool  # True when counting stopped early, so totalDocs is a lower bound
+    nextCursor: Optional[int]  # send as `cursor` for the next page; None on the last page
+    limit: int  # profiles asked for per page (at most 10 for a `number` lookup)
+    #: False when the WhatsApp cross-reference was skipped or could not be read.
+    whatsappAvailable: bool
+    #: False while the dataset is still being indexed: the newest profiles may be missing.
+    indexComplete: bool
+
+
+class LinkedInSearchResponse(TypedDict, total=False):
+    success: bool
+    data: LinkedInSearchPage
 
 
 class DriveFolder(TypedDict, total=False):

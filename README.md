@@ -66,6 +66,7 @@ Every method maps 1:1 to a marketplace endpoint.
 ```python
 # Profile & pictures
 client.get_profile(number, telegram=True, include_carrier=True)  # Get Profile Information
+client.get_profile(number, linkedin=True)                        # + LinkedIn profiles for the number (see below)
 client.get_profile_no_picture(number)                            # (No profile pic)
 pic = client.get_last_picture(number)                            # JPEG bytes -> pic.content, pic.to_data_uri()
 client.get_device_count(number)                                  # Device count
@@ -80,6 +81,7 @@ client.search(country_code="UY", is_business=True, limit=20)     # Search
 client.search(username="frog")                                   # by WhatsApp username (see below)
 client.search_google_maps(latitude=-34.9, longitude=-56.16, radius=2000)  # Search in Google Maps
 client.search_facebook_leak(q="jane doe", field="name")          # Facebook leak search (direct keys only, see below)
+client.search_linkedin(q="data engineer", country="UY")          # LinkedIn search (direct keys only, see below)
 client.get_leaked_numbers_info()                                 # Leaked Numbers (500M) -> Drive link (MEGA tier)
 client.download_entire_database()                                # Download the Entire DB -> Drive link (MEGA tier)
 
@@ -149,6 +151,75 @@ credit per successful page.
   fail fast.
 
 The API's error code is in `err.body["code"]`.
+
+### LinkedIn search
+
+`search_linkedin()` searches the LinkedIn profile dataset by words, filters or
+phone number. Each profile carries `details` (emails, phones and other source
+columns) and, when it has a valid phone number, a `whatsapp` cross-reference:
+per number, the WhatsApp cache's record (profile, username, business details),
+`status: "notOnWhatsapp"` (checked, no account) or `status: "absent"` (never
+checked) — a cache read only, never a live lookup.
+
+```python
+res = client.search_linkedin(
+    q="data engineer",          # <= 8 words, matched literally
+    country="UY",               # ISO 3166-1 alpha-2
+    has=["phones", "emails"],   # only profiles with phones AND emails
+    limit=25,                   # 1-100
+)
+for p in res["data"]["docs"]:
+    print(p["fullName"], p["jobTitle"], p["company"], p.get("whatsapp", {}).get("onWhatsapp"))
+
+# Cursor paging: send the previous nextCursor (None on the last page)
+cursor = res["data"]["nextCursor"]
+while cursor is not None:
+    page = client.search_linkedin(q="data engineer", country="UY", cursor=cursor)
+    cursor = page["data"]["nextCursor"]
+
+# Look one phone number up (country code included; takes precedence over q and
+# the filters; at most 10 profiles, no paging). Skip the WhatsApp cross-reference:
+client.search_linkedin(number="+59899123456", whatsapp=False)
+```
+
+Other filters: `industry`, `job_role`, `company_size`, `salary`, `company`.
+`res["data"]["totalDocs"]` is the match count, a lower bound when `capped` is
+`True` (and `None` when the service gave none); `indexComplete: False` means
+the dataset is still being indexed and the newest profiles may be missing.
+
+- **Direct API keys only** (default `proxy` transport). Not available on
+  RapidAPI: with `transport="rapidapi"` it answers 403
+  (`ENDPOINT_UNAVAILABLE`) → `AuthError`.
+- A `q` word with 7+ digits (or made only of digits and phone punctuation) is
+  refused with 400 — look phone numbers up with `number`. Out-of-range values
+  are refused too (`INVALID_PARAMETER`, `INVALID_NUMBER`, `INVALID_QUERY`),
+  not clamped → `HttpError`.
+- 429 `RATE_LIMITED` (30/min and 2,000/day per key) → `RateLimitError` with
+  `retry_after_ms`.
+- 502 `UPSTREAM_ERROR`, 503 `BUSY`/`UNAVAILABLE`, 504 `TOO_BROAD` (add words or
+  filters) → `HttpError`, retried like any 5xx GET; pass `retries=0` to fail
+  fast.
+
+The API's error code is in `err.body["code"]`.
+
+#### LinkedIn on a profile lookup
+
+`get_profile()` takes `linkedin=True` to add the LinkedIn profiles (at most 3)
+whose phone matches the number, under `linkedin` on the entry:
+
+```python
+entry = client.get_profile("59898297150", linkedin=True)
+li = entry.get("linkedin")
+if li and li.get("success"):
+    print(li["count"], [p["fullName"] for p in li["profiles"]])
+elif li:
+    print(li["error"])  # e.g. "No LinkedIn profile for this number" (success is None)
+```
+
+A miss, or an index that is unavailable, answers `{"error": ..., "success": None}`;
+the lookup itself never fails because of it. Available on the direct API (the
+default `proxy` transport) and the RapidAPI "WP Data" / "WP Data DB Only"
+listings; the "Number Validator" listing does not return it.
 
 ## "Not found" resolves — it does not raise
 

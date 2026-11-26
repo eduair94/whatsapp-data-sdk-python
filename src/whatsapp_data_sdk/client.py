@@ -15,6 +15,7 @@ from .types import (
     DeviceCountResponse,
     DriveFolderInfoResponse,
     FacebookLeakSearchResponse,
+    LinkedInSearchResponse,
     OsintInfoResponse,
     PaginatedResponse,
     PhoneBreachesResponse,
@@ -80,6 +81,7 @@ class WhatsAppDataClient:
         base64: Optional[bool] = None,
         lookup: Optional[bool] = None,
         google: Optional[bool] = None,
+        linkedin: Optional[bool] = None,
         include_carrier: Optional[bool] = None,
         ignore_profile_pic: Optional[bool] = None,
         include_updated_picture_history: Optional[bool] = None,
@@ -102,12 +104,22 @@ class WhatsAppDataClient:
         A number that isn't on WhatsApp resolves with ``exists=False`` (and
         ``code="NUMBER_NOT_FOUND"``) — it does NOT raise. An invalid number
         (400), auth failure (401/403), or server error (5xx) raises.
+
+        ``linkedin=True`` adds the LinkedIn profiles (at most 3) whose phone
+        matches the number, under ``entry["linkedin"]``:
+        ``{"success": True, "profiles": [...], "count": n}``, or
+        ``{"error": "...", "success": None}`` on a miss or while the index is
+        unavailable (the lookup itself never fails because of it). Returned by
+        the direct API (the default ``proxy`` transport) and by the RapidAPI
+        "WP Data" / "WP Data DB Only" listings, not by the "Number Validator"
+        listing.
         """
         query: Dict[str, QueryValue] = {
             "telegram": telegram,
             "base64": base64,
             "lookup": lookup,
             "google": google,
+            "linkedin": linkedin,
             "includeCarrier": include_carrier,
             "ignoreProfilePic": ignore_profile_pic,
             "includeUpdatedPictureHistory": include_updated_picture_history,
@@ -417,6 +429,95 @@ class WhatsAppDataClient:
                 "whatsapp": _tri(whatsapp),
                 "page": page,
                 "limit": limit,
+            },
+            timeout=timeout,
+            retries=retries,
+        ).data
+
+    def search_linkedin(
+        self,
+        *,
+        q: Optional[str] = None,
+        number: Optional[str] = None,
+        country: Optional[str] = None,
+        industry: Optional[str] = None,
+        job_role: Optional[str] = None,
+        company_size: Optional[str] = None,
+        salary: Optional[str] = None,
+        company: Optional[str] = None,
+        has: Optional[List[str]] = None,
+        cursor: Optional[int] = None,
+        limit: Optional[int] = None,
+        whatsapp: Optional[bool] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> LinkedInSearchResponse:
+        """Search the LinkedIn profile dataset by words, filters or phone
+        number. ``GET /linkedin/search``
+
+        Each profile carries ``details`` (emails, phones and other source
+        columns) and, when it has a valid phone number, a ``whatsapp``
+        cross-reference: per number, the WhatsApp cache's record (profile,
+        username, business details), ``status="notOnWhatsapp"`` or
+        ``status="absent"`` — a cache read only, never a live lookup — unless
+        ``whatsapp=False``.
+
+        - ``q``: free text, up to 200 characters and 8 words (a name, job
+          title, skill…); every word is matched literally (operators and
+          ``field:value`` terms have no effect). A word with 7+ digits in a
+          row, or made only of digits and phone punctuation with 7+ digits in
+          all, is refused with a 400: look phone numbers up with ``number``.
+          Omit it to browse by filters.
+        - ``number``: phone lookup with country code (8-15 digits, digits and
+          a leading ``+`` only); returns the profiles that list the number (at
+          most 10, no paging). Takes precedence over ``q`` and the filters.
+        - ``country`` (ISO 3166-1 alpha-2), ``industry``, ``job_role``,
+          ``company_size``, ``salary`` and ``company``: filters, combined with
+          AND. ``industry``, ``company_size`` and ``salary`` take the
+          dataset's own spelling (e.g. ``"Computer Software"``, ``"51-200"``).
+        - ``has``: only profiles that have this kind of contact data
+          (``"phones"`` and/or ``"emails"``); sent as repeated keys
+          (``has=phones&has=emails``), several values combined with AND.
+        - ``cursor``: pass the previous page's ``data["nextCursor"]`` (``None``
+          on the last page); omit it for the first page.
+        - ``limit`` (1-100, default 25; at most 10 with ``number``).
+        - ``whatsapp``: cross each profile's numbers with the WhatsApp cache
+          (API default ``True``). ``False`` skips it.
+
+        Out-of-range values are refused with a 400, not clamped.
+
+        **Direct API keys only** (the default ``proxy`` transport). It is not
+        available on RapidAPI: on the ``rapidapi`` transport the API answers
+        403 (``ENDPOINT_UNAVAILABLE``), raised as :class:`AuthError`.
+
+        Errors carry the API's ``code`` in ``err.body["code"]``: 400
+        :class:`HttpError` (``INVALID_PARAMETER``, ``INVALID_NUMBER``,
+        ``INVALID_QUERY``); 429 :class:`RateLimitError` (``RATE_LIMITED``,
+        30/min and 2,000/day per key, ``retry_after_ms`` from Retry-After);
+        502 ``UPSTREAM_ERROR``, 503 ``BUSY``/``UNAVAILABLE`` and 504
+        ``TOO_BROAD`` (add words or filters) as :class:`HttpError`. Like every
+        5xx on a GET those are retried per ``retries``; pass ``retries=0`` to
+        fail fast.
+        """
+        return self.http.request(
+            self.config.live,
+            "/linkedin/search",
+            query={
+                "q": q,
+                "number": number,
+                "country": country,
+                "industry": industry,
+                "jobRole": job_role,
+                "companySize": company_size,
+                "salary": salary,
+                "company": company,
+                # repeated keys: has=phones&has=emails
+                "has": has,
+                "cursor": cursor,
+                "limit": limit,
+                # sent explicitly ("true"/"false"): whatsapp defaults to true
+                # on the API, so a False must reach it.
+                "whatsapp": _tri(whatsapp),
             },
             timeout=timeout,
             retries=retries,

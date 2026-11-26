@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, Mapping, Optional, Union
+from typing import List, Mapping, Optional, Sequence, Tuple, Union
 from urllib.parse import urlencode
 
 from .errors import ValidationError
 
-QueryValue = Union[str, int, float, bool, None]
+#: A query value: a scalar, a boolean flag, or a list of strings that is sent
+#: as the key repeated once per item (``has=phones&has=emails``).
+QueryValue = Union[str, int, float, bool, None, Sequence[str]]
 
 _NON_DIGITS = re.compile(r"[^0-9]")
 
@@ -36,16 +38,20 @@ def to_e164(value: str) -> str:
 
 def build_query(params: Mapping[str, QueryValue]) -> str:
     """Build a query string, dropping ``None`` and encoding booleans as the
-    API's ``"1"`` flag (``False`` is omitted). Returns ``""`` when empty."""
-    pairs: Dict[str, str] = {}
+    API's ``"1"`` flag (``False`` is omitted). A list or tuple is sent as the
+    key repeated once per item (``has=phones&has=emails``); an empty one is
+    dropped. Returns ``""`` when empty."""
+    pairs: List[Tuple[str, str]] = []
     for key, value in params.items():
         if value is None:
             continue
         if isinstance(value, bool):
             if value:
-                pairs[key] = "1"
+                pairs.append((key, "1"))
+        elif isinstance(value, (list, tuple)):
+            pairs.extend((key, str(item)) for item in value if item is not None)
         else:
-            pairs[key] = str(value)
+            pairs.append((key, str(value)))
     qs = urlencode(pairs)
     return f"?{qs}" if qs else ""
 
