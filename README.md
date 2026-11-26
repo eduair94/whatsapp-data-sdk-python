@@ -147,8 +147,9 @@ credit per successful page.
 - 429 `RATE_LIMITED` (30/min and 2,000/day per key) → `RateLimitError` with
   `retry_after_ms`.
 - 502 `UPSTREAM_ERROR`, 503 `BUSY`, 504 `TOO_BROAD` (add words, a `field` or
-  `country_code`) → `HttpError`, retried like any 5xx GET; pass `retries=0` to
-  fail fast.
+  `country_code`) → `HttpError`. 502 and 503 are retried per `retries` (a 503
+  after its `Retry-After`, at most 30 s); 504 `TOO_BROAD` is never retried: the
+  same query would time out again.
 
 The API's error code is in `err.body["code"]`.
 
@@ -197,8 +198,9 @@ the dataset is still being indexed and the newest profiles may be missing.
 - 429 `RATE_LIMITED` (30/min and 2,000/day per key) → `RateLimitError` with
   `retry_after_ms`.
 - 502 `UPSTREAM_ERROR`, 503 `BUSY`/`UNAVAILABLE`, 504 `TOO_BROAD` (add words or
-  filters) → `HttpError`, retried like any 5xx GET; pass `retries=0` to fail
-  fast.
+  filters) → `HttpError`. 502 and 503 are retried per `retries` (a 503 after
+  its `Retry-After`, at most 30 s); 504 `TOO_BROAD` is never retried: the same
+  query would time out again.
 
 The API's error code is in `err.body["code"]`.
 
@@ -233,7 +235,11 @@ What **does** raise: invalid number (400), auth (401/403), rate limit (429), tim
 
 ## Per-request options
 
-Every method accepts `timeout` (seconds) and `retries`:
+Every method accepts `timeout` (seconds) and `retries`. GETs retry 5xx, 429,
+timeouts and network errors with exponential backoff from `retry_delay`
+(client option, default 0.5 s); a 429 or 503 with `Retry-After` waits that long
+instead (at most 30 s), and a 504 `TOO_BROAD` is never retried. POSTs are not
+retried.
 
 ```python
 client.get_profile("59898297150", timeout=5, retries=0)
@@ -248,7 +254,7 @@ All failures raise a subclass of `WhatsAppDataError`:
 | `ValidationError` | Bad arguments (raised before any request; no `.status`). |
 | `AuthError` | 401 / 403 — missing/invalid/unsubscribed key. |
 | `RateLimitError` | 429 — carries `.retry_after_ms` when the server sent `Retry-After`. |
-| `HttpError` | Any other non-2xx (e.g. 400, 5xx); has `.status`, `.body`. |
+| `HttpError` | Any other non-2xx (e.g. 400, 5xx); has `.status`, `.body`, and `.retry_after_ms` on a 503 with `Retry-After`. |
 | `TimeoutError` | Request exceeded the timeout. |
 | `NetworkError` | Transport failure. |
 | `WhatsAppDataError` | Base class. |

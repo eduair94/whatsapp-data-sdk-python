@@ -33,14 +33,6 @@ class WhatsAppDataError(Exception):
 class HttpError(WhatsAppDataError):
     """A non-2xx HTTP response."""
 
-
-class AuthError(HttpError):
-    """Authentication failed — missing, invalid, or unsubscribed key (401/403)."""
-
-
-class RateLimitError(HttpError):
-    """Rate limit exceeded (429)."""
-
     def __init__(
         self,
         message: str,
@@ -51,8 +43,17 @@ class RateLimitError(HttpError):
         retry_after_ms: Optional[int] = None,
     ) -> None:
         super().__init__(message, status=status, body=body, url=url)
-        #: Milliseconds to wait before retrying, from the ``Retry-After`` header.
+        #: Milliseconds the server asked to wait before retrying, from the
+        #: ``Retry-After`` header of a 429 or 503 (``None`` without one).
         self.retry_after_ms = retry_after_ms
+
+
+class AuthError(HttpError):
+    """Authentication failed — missing, invalid, or unsubscribed key (401/403)."""
+
+
+class RateLimitError(HttpError):
+    """Rate limit exceeded (429). ``retry_after_ms`` comes from ``Retry-After``."""
 
 
 class NetworkError(WhatsAppDataError):

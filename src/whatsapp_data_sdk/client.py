@@ -410,9 +410,9 @@ class WhatsAppDataClient:
         ``INVALID_QUERY``); 429 :class:`RateLimitError` (``RATE_LIMITED``,
         30/min and 2,000/day per key, ``retry_after_ms`` from Retry-After);
         502 ``UPSTREAM_ERROR``, 503 ``BUSY`` and 504 ``TOO_BROAD`` (add words,
-        a ``field`` or ``country_code``) as :class:`HttpError`. Like every 5xx
-        on a GET those are retried per ``retries``; pass ``retries=0`` to fail
-        fast.
+        a ``field`` or ``country_code``) as :class:`HttpError`. 502 and 503 are
+        retried per ``retries`` (a 503 after its Retry-After, at most 30 s);
+        504 ``TOO_BROAD`` is never retried.
         """
         return self.http.request(
             self.config.live,
@@ -495,9 +495,9 @@ class WhatsAppDataClient:
         ``INVALID_QUERY``); 429 :class:`RateLimitError` (``RATE_LIMITED``,
         30/min and 2,000/day per key, ``retry_after_ms`` from Retry-After);
         502 ``UPSTREAM_ERROR``, 503 ``BUSY``/``UNAVAILABLE`` and 504
-        ``TOO_BROAD`` (add words or filters) as :class:`HttpError`. Like every
-        5xx on a GET those are retried per ``retries``; pass ``retries=0`` to
-        fail fast.
+        ``TOO_BROAD`` (add words or filters) as :class:`HttpError`. 502 and 503
+        are retried per ``retries`` (a 503 after its Retry-After, at most
+        30 s); 504 ``TOO_BROAD`` is never retried.
         """
         return self.http.request(
             self.config.live,

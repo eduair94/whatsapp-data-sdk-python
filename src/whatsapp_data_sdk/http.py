@@ -22,6 +22,9 @@ from .errors import (
 )
 from .utils import QueryValue, build_query, parse_retry_after, redact_url
 
+#: Longest wait a ``Retry-After`` imposes before an automatic retry, in seconds.
+MAX_RETRY_WAIT_S = 30.0
+
 
 @dataclass
 class RawResponse:
@@ -73,15 +76,7 @@ class HttpTransport:
         last_error: Optional[WhatsAppDataError] = None
         for attempt in range(eff_retries + 1):
             if attempt > 0:
-                backoff = self.config.retry_delay_s * (2 ** (attempt - 1))
-                if (
-                    isinstance(last_error, RateLimitError)
-                    and last_error.retry_after_ms
-                ):
-                    delay = max(last_error.retry_after_ms / 1000.0, backoff)
-                else:
-                    delay = backoff
-                time.sleep(delay)
+                time.sleep(self._retry_delay(last_error, attempt))
             try:
                 return self._attempt(
                     url, method, headers, body, accept, allow404, timeout_s
@@ -173,13 +168,43 @@ class HttpTransport:
                 url=url,
                 retry_after_ms=parse_retry_after(retry_after),
             )
+        retry_after_ms = None
+        if status == 503:
+            retry_after_ms = parse_retry_after(headers.get("retry-after") if headers else None)
         return HttpError(
-            f"Request failed ({status}): {detail}", status=status, body=body, url=url
+            f"Request failed ({status}): {detail}",
+            status=status,
+            body=body,
+            url=url,
+            retry_after_ms=retry_after_ms,
         )
+
+    def _retry_delay(self, err: Optional[WhatsAppDataError], attempt: int) -> float:
+        """Seconds before retry number ``attempt``.
+
+        The server's ``Retry-After`` on a 429 or 503 (at most MAX_RETRY_WAIT_S),
+        else exponential backoff from ``retry_delay``.
+        """
+        if (
+            isinstance(err, HttpError)
+            and err.status in (429, 503)
+            and err.retry_after_ms is not None
+        ):
+            return min(err.retry_after_ms / 1000.0, MAX_RETRY_WAIT_S)
+        return self.config.retry_delay_s * (2 ** (attempt - 1))
 
     def _is_retryable(self, err: WhatsAppDataError) -> bool:
         if isinstance(err, (TimeoutError, NetworkError, RateLimitError)):
             return True
+        # A 504 TOO_BROAD (search too broad to finish in time) fails the same
+        # way again: the query needs more words or filters, not another attempt.
+        if (
+            isinstance(err, HttpError)
+            and err.status == 504
+            and isinstance(err.body, dict)
+            and err.body.get("code") == "TOO_BROAD"
+        ):
+            return False
         if isinstance(err, HttpError) and err.status and err.status >= 500:
             return True
         return False

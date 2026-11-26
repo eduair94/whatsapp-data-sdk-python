@@ -264,11 +264,11 @@ def test_facebook_leak_429_rate_limit_with_retry_after():
     assert ei.value.body["code"] == "RATE_LIMITED"
 
 
-def test_facebook_leak_504_too_broad_no_retry_when_retries_0():
+def test_facebook_leak_504_too_broad_never_retried():
     body = {"success": False, "code": "TOO_BROAD", "error": "Too many matches"}
     client, s = make([{"status": 504, "json": body}])
     with pytest.raises(HttpError) as ei:
-        client.search_facebook_leak(q="john", retries=0)
+        client.search_facebook_leak(q="john")
     assert ei.value.status == 504
     assert ei.value.body["code"] == "TOO_BROAD"
     assert len(s.calls) == 1
@@ -277,7 +277,7 @@ def test_facebook_leak_504_too_broad_no_retry_when_retries_0():
 def test_facebook_leak_503_busy_retried_like_any_5xx_get():
     busy = {"success": False, "code": "BUSY", "error": "busy"}
     client, s = make(
-        [{"status": 503, "json": busy, "headers": {"retry-after": "5"}}, {"json": FB_PAGE}],
+        [{"status": 503, "json": busy, "headers": {"retry-after": "0"}}, {"json": FB_PAGE}],
         retry_delay=0.001,
     )
     res = client.search_facebook_leak(q="doe")
@@ -510,11 +510,11 @@ def test_search_linkedin_429_rate_limit_with_retry_after():
     assert ei.value.body["code"] == "RATE_LIMITED"
 
 
-def test_search_linkedin_504_too_broad_no_retry_when_retries_0():
+def test_search_linkedin_504_too_broad_never_retried():
     body = {"success": False, "code": "TOO_BROAD", "error": "Too many matches"}
     client, s = make([{"status": 504, "json": body}])
     with pytest.raises(HttpError) as ei:
-        client.search_linkedin(q="engineer", retries=0)
+        client.search_linkedin(q="engineer")
     assert ei.value.status == 504
     assert ei.value.body["code"] == "TOO_BROAD"
     assert len(s.calls) == 1
@@ -638,3 +638,67 @@ def test_timeout_maps_to_timeout_error():
     client = WhatsAppDataClient("k", session=TimeoutSession(), retries=0)
     with pytest.raises(TimeoutError):
         client.get_profile("59898297150")
+
+
+# ── retry policy ─────────────────────────────────────────────────────────
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    """Records each retry wait instead of sleeping."""
+    waited = []
+    monkeypatch.setattr("whatsapp_data_sdk.http.time.sleep", waited.append)
+    return waited
+
+
+OK = {"number": "59898297150", "exists": True}
+
+
+def test_504_too_broad_not_retried_but_other_504_is(sleeps):
+    too_broad = {"success": False, "code": "TOO_BROAD", "error": "Too many matches"}
+    client, s = make([{"status": 504, "json": too_broad}, {"json": OK}])
+    with pytest.raises(HttpError) as ei:
+        client.get_profile("59898297150")
+    assert ei.value.body["code"] == "TOO_BROAD"
+    assert len(s.calls) == 1 and sleeps == []
+
+    client, s = make([{"status": 504, "json": {"error": "gateway timeout"}}, {"json": OK}], retry_delay=0.25)
+    assert client.get_profile("59898297150")["exists"] is True
+    assert len(s.calls) == 2 and sleeps == [0.25]
+
+
+def test_503_waits_retry_after_instead_of_backoff(sleeps):
+    busy = {"success": False, "code": "BUSY", "error": "busy"}
+    client, s = make([{"status": 503, "json": busy, "headers": {"retry-after": "5"}}, {"json": OK}], retry_delay=0.01)
+    assert client.get_profile("59898297150")["exists"] is True
+    assert len(s.calls) == 2 and sleeps == [5.0]
+
+
+def test_429_waits_retry_after_even_when_shorter_than_backoff(sleeps):
+    client, s = make(
+        [{"status": 429, "json": {"error": "slow"}, "headers": {"retry-after": "1"}}, {"json": OK}], retry_delay=10
+    )
+    assert client.get_profile("59898297150")["exists"] is True
+    assert len(s.calls) == 2 and sleeps == [1.0]
+
+
+def test_long_retry_after_is_capped_at_30_seconds(sleeps):
+    client, s = make([{"status": 503, "json": {"code": "BUSY"}, "headers": {"retry-after": "120"}}, {"json": OK}])
+    assert client.get_profile("59898297150")["exists"] is True
+    assert sleeps == [30.0]
+
+
+def test_backoff_without_retry_after(sleeps):
+    client, s = make([{"status": 503, "json": {"code": "BUSY"}}], retries=2, retry_delay=0.2)
+    with pytest.raises(HttpError):
+        client.get_profile("59898297150")
+    assert len(s.calls) == 3 and sleeps == [0.2, 0.4]
+
+
+def test_retries_still_bound_retry_after_and_503_exposes_it(sleeps):
+    busy = {"success": False, "code": "BUSY", "error": "busy"}
+    client, s = make([{"status": 503, "json": busy, "headers": {"retry-after": "2"}}], retries=1)
+    with pytest.raises(HttpError) as ei:
+        client.get_profile("59898297150")
+    assert not isinstance(ei.value, RateLimitError)
+    assert ei.value.retry_after_ms == 2000
+    assert len(s.calls) == 2 and sleeps == [2.0]
