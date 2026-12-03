@@ -10,7 +10,7 @@ from .errors import ValidationError
 PROXY_BASE_URL = "https://whatsapp-proxy.checkleaked.cc"
 RAPIDAPI_LIVE_HOST = "whatsapp-number-validator18.p.rapidapi.com"
 RAPIDAPI_CACHE_HOST = "wp-data-db-only.p.rapidapi.com"
-DEFAULT_USER_AGENT = "whatsapp-data-sdk-python/1.2.1 (+https://pypi.org/project/whatsapp-data-sdk/)"
+DEFAULT_USER_AGENT = "whatsapp-data-sdk-python/1.3.0 (+https://pypi.org/project/whatsapp-data-sdk/)"
 
 
 @dataclass(frozen=True)

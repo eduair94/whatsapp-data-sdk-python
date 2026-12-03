@@ -536,20 +536,6 @@ class WhatsAppDataClient:
             self.config.live, "/leaks/info", timeout=timeout, retries=retries
         ).data
 
-    def download_entire_database(
-        self,
-        *,
-        timeout: Optional[float] = None,
-        retries: Optional[int] = None,
-    ) -> DriveFolderInfoResponse:
-        """Access to the full database backup (Google Drive link).
-
-        **MEGA tier only** — lower tiers receive a 403 (:class:`AuthError`).
-        """
-        return self.http.request(
-            self.config.live, "/backup/info", timeout=timeout, retries=retries
-        ).data
-
     # ── Bulk ────────────────────────────────────────────────────────────
 
     def bulk_check(

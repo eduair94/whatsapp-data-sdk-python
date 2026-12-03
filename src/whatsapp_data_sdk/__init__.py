@@ -26,7 +26,7 @@ from .errors import (
 from .types import PictureResult
 from .utils import to_digits, to_e164
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 __all__ = [
     "WhatsAppDataClient",

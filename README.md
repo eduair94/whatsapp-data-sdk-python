@@ -52,8 +52,7 @@ Override URLs/hosts via `base_url`, `cache_base_url`, `rapidapi_host`, `rapidapi
 > validator listing returns the same records as a direct API key: display
 > name, about, photos, business data, carrier, Telegram, Google, breaches and
 > the `linkedin` flag, with bulk checks and searches. Still refused there:
-> `search_facebook_leak`, `search_linkedin`, `get_leaked_numbers_info` and
-> `download_entire_database`. The `gemini_face_analysis`,
+> `search_facebook_leak`, `search_linkedin` and `get_leaked_numbers_info`. The `gemini_face_analysis`,
 > `reverse_image_search` and `full_ai_report` options are ignored. Use the
 > default `proxy` transport with a direct API key for those.
 
@@ -94,7 +93,6 @@ client.search_google_maps(latitude=-34.9, longitude=-56.16, radius=2000)  # Sear
 client.search_facebook_leak(q="jane doe", field="name")          # Facebook leak search (direct keys only, see below)
 client.search_linkedin(q="data engineer", country="UY")          # LinkedIn search (direct keys only, see below)
 client.get_leaked_numbers_info()                                 # Leaked Numbers (500M) -> Drive link (MEGA tier)
-client.download_entire_database()                                # Download the Entire DB -> Drive link (MEGA tier)
 
 # Bulk
 client.bulk_check(numbers)                                       # live (max 50)

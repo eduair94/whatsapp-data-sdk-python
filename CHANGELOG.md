@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- Removed `download_entire_database()`: the API no longer offers the full database download, on any tier. `GET /backup/info` answers 410 with `code: "FULL_DOWNLOAD_DISABLED"`, so older SDK versions get an error. `get_leaked_numbers_info()` is unchanged.
+
 ## 1.2.1
 
 - `transport="rapidapi"`: the live host is now `whatsapp-number-validator18.p.rapidapi.com` (`RAPIDAPI_LIVE_HOST`). RapidAPI removed the `wp-data.p.rapidapi.com` listing in November 2026, so earlier versions no longer answer on that transport unless you pass `rapidapi_host`. The cache host (`wp-data-db-only.p.rapidapi.com`) and the default `proxy` transport are unchanged.
