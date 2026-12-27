@@ -5,9 +5,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from whatsapp_data_sdk.local_cli import Bridge, LocalApp, help_text, key_from_env
+from whatsapp_data_sdk.local_cli import Bridge, LocalApp, help_text, key_from_env, key_problem
 
 APP = LocalApp("demo-api", "1.2.3", "Demo API", "https://demo.test/mcp", "https://demo.test/usage", "x-api-key", ("DEMO_KEY", "OLD_KEY"), "https://demo.test/pricing")
+
+#: Seconds that the server keeps an answered stream open: far more than a busy computer needs for the other calls.
+OPEN_STREAM = 10
 
 
 @pytest.fixture
@@ -44,6 +47,22 @@ def server():
                 self.answer(401, json.dumps({"error": "Invalid API key", "message": "The API key is not valid."}))
             elif method == "redirect":
                 self.answer(302, "", location="https://elsewhere.test/")
+            elif method == "cut":
+                self.send_response(502)
+                self.send_header("content-length", "1000")
+                self.end_headers()
+                self.wfile.write(b"<html>half")
+            elif method == "something else":
+                self.answer(200, json.dumps({"status": "maintenance"}))
+            elif method == "half emoji":
+                self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {"text": "Oferta \ud83d"}}))
+            elif method == "open stream":
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(("data: %s\n\n" % json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {}})).encode("utf-8"))
+                self.wfile.flush()
+                time.sleep(OPEN_STREAM)
             elif method == "slow":
                 time.sleep(0.4)
                 self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {}}))
@@ -52,7 +71,11 @@ def server():
             else:
                 self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {"params": message.get("params")}}))
 
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class Server(ThreadingHTTPServer):
+        # Room for a burst: past 5 waiting connections Windows refuses the next one and the client tries again later.
+        request_queue_size = 64
+
+    httpd = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield "http://127.0.0.1:%d/mcp" % httpd.server_port, seen
     httpd.shutdown()
@@ -101,10 +124,47 @@ def test_a_cancelled_request_gets_no_answer(server):
     assert run(server[0], call(1, "slow"), {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}) == []
 
 
-def test_a_line_that_is_not_json(server):
-    written = run(server[0], b"nope\n", b"\n", call(2))
+def test_cancelled_calls_do_not_hold_up_the_rest(server):
+    cancelled = [m for n in range(30) for m in (call(n, "open stream", silent=True), {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": n}})]
+    start = time.monotonic()
+    assert run(server[0], *cancelled, call(99))[-1]["id"] == 99
+    assert time.monotonic() - start < OPEN_STREAM / 2
+
+
+def test_an_error_cut_in_the_middle_is_still_an_answer(server):
+    written = run(server[0], call(1, "cut"))
+    assert (written[0]["id"], written[0]["error"]["code"]) == (1, -32000)
+
+
+def test_something_that_is_not_an_answer_is_an_error(server):
+    written = run(server[0], call(1, "something else"))
+    assert len(written) == 1 and written[0]["error"]["code"] == -32000
+
+
+def test_a_text_with_half_an_emoji(server):
+    written = []
+    Bridge(server[0], {}, lambda line: written.append(line.encode("utf-8"))).run(iter([json.dumps(call(1, "half emoji")).encode("utf-8")]))
+    assert json.loads(written[0])["result"]["text"] == "Oferta \ud83d"
+
+
+def test_a_stream_left_open_after_the_answer(server):
+    start = time.monotonic()
+    assert [m["id"] for m in run(server[0], call(1, "open stream"))] == [1]
+    assert time.monotonic() - start < 1.5
+
+
+@pytest.mark.parametrize("wrong", [b"nope\n", b"[null]\n"])
+def test_a_line_that_is_not_a_message(server, wrong):
+    written = run(server[0], wrong, b"\n", call(2))
     assert written[0]["error"]["code"] == -32700
     assert written[1]["id"] == 2
+
+
+def test_a_key_pasted_badly_is_refused_without_showing_it():
+    assert key_problem(APP, "rc_abc-123") is None and key_problem(APP, None) is None
+    for key in ("secret\nsecond", "secret two", "secret\u200b"):
+        problem = key_problem(APP, key)
+        assert problem is not None and "DEMO_KEY" in problem and "secret" not in problem
 
 
 def test_key_and_help():

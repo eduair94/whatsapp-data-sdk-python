@@ -10,6 +10,7 @@ Standard library only.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -17,8 +18,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
-from concurrent.futures import Future, ThreadPoolExecutor
-from typing import IO, Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Set
+from typing import IO, Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
 Message = Dict[str, Any]
@@ -72,32 +72,42 @@ class Bridge:
 
     def run(self, lines: Iterator[bytes]) -> None:
         """Forward line by line until the input ends, then wait for the last answers."""
-        ready: Optional["Future[None]"] = None
-        with ThreadPoolExecutor(max_workers=16) as pool:
-            for line in lines:
-                if not line.strip():
-                    continue
-                message = _parse(line)
-                if message is None:
-                    self._reply(None, -32700, "Parse error")
-                    continue
-                method = message.get("method") if isinstance(message, dict) else None
-                if method == "notifications/cancelled":
-                    with self._lock:
-                        self._running.discard((message.get("params") or {}).get("requestId"))
-                if ready is not None:
-                    # The handshake goes first: the rest waits for it.
-                    ready.result()
-                    ready = None
-                for request in _requests(message):
-                    with self._lock:
-                        self._running.add(request["id"])
-                task = pool.submit(self._forward, message)
-                if method in ("initialize", "notifications/initialized"):
-                    ready = task
+        ready: Optional[threading.Thread] = None
+        # One thread per message and not a pool: calls that were cancelled but still run must not hold up the rest.
+        tasks: List[Tuple[threading.Thread, Set[Any]]] = []
+        for line in lines:
+            if not line.strip():
+                continue
+            message = _parse(line)
+            if message is None:
+                self._reply(None, -32700, "Parse error")
+                continue
+            method = message.get("method") if isinstance(message, dict) else None
+            if method == "notifications/cancelled":
+                with self._lock:
+                    self._running.discard((message.get("params") or {}).get("requestId"))
+            if ready is not None:
+                # The handshake goes first: the rest waits for it.
+                ready.join()
+                ready = None
+            ids = _request_ids(message)
+            with self._lock:
+                self._running |= ids
+            task = threading.Thread(target=self._forward, args=(message, set(ids)), daemon=True)
+            task.start()
+            tasks = [one for one in tasks if one[0].is_alive()] + [(task, ids)]
+            if method in ("initialize", "notifications/initialized"):
+                ready = task
+        for task, ids in tasks:
+            while task.is_alive() and not self._cancelled(ids):
+                task.join(0.05)
 
-    def _forward(self, message: Any) -> None:
-        waiting = {request["id"] for request in _requests(message)}
+    def _cancelled(self, ids: Set[Any]) -> bool:
+        with self._lock:
+            return bool(ids) and not ids & self._running
+
+    def _forward(self, message: Any, waiting: Set[Any]) -> None:
+        asked = bool(waiting)
         failure = "The server closed the connection without an answer."
         try:
             with self._open(message) as response:
@@ -105,15 +115,16 @@ class Bridge:
                 if "text/event-stream" in (response.headers.get("content-type") or ""):
                     for data in _event_data(response):
                         self._deliver(_parse(data), waiting)
+                        if asked and not waiting:
+                            # Everything is answered: do not wait for a server that keeps the stream open.
+                            break
                 else:
-                    self._deliver(_parse(response.read()), waiting)
-        except urllib.error.HTTPError as error:
-            body = error.read()
-            answer = _parse(body)
-            if isinstance(answer, dict) and answer.get("jsonrpc") == "2.0" and answer.get("id") is not None:
-                self._deliver(answer, waiting)
-            else:
-                failure = "HTTP %d: %s" % (error.code, _readable_error(body))
+                    body = response.read()
+                    answer = _parse(body)
+                    if _is_answer(answer):
+                        self._deliver(answer, waiting)
+                    elif response.code >= 300:
+                        failure = "HTTP %d: %s" % (response.code, _readable_error(body))
         except Exception as error:  # Whatever went wrong, the app needs an answer.
             failure = "Could not reach %s: %s" % (urlsplit(self._url).hostname, getattr(error, "reason", None) or error)
         for request_id in waiting:
@@ -128,26 +139,29 @@ class Bridge:
         if self._protocol:
             headers["mcp-protocol-version"] = self._protocol
         request = urllib.request.Request(self._url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
-        return _opener.open(request, timeout=self._timeout)
+        return _ask(request, self._timeout)
 
     def _deliver(self, answer: Any, waiting: Set[Any]) -> None:
         if answer is None:
             return
-        messages: List[Message] = answer if isinstance(answer, list) else [answer]
-        for one in messages:
+        wanted: List[Message] = []
+        for one in _as_list(answer):
             result = one.get("result")
             if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str):
                 self._protocol = result["protocolVersion"]
             if "method" not in one and one.get("id") is not None:
                 waiting.discard(one["id"])
                 if not self._finish(one["id"]):
-                    return
-        self._write(json.dumps(answer, ensure_ascii=False))
+                    continue
+            wanted.append(one)
+        if wanted:
+            # Plain ASCII: a text cut in the middle of an emoji has a half character that UTF-8 cannot write.
+            self._write(json.dumps(wanted if isinstance(answer, list) else wanted[0]))
 
     def _reply(self, request_id: Any, code: int, text: str) -> None:
         if request_id is not None and not self._finish(request_id):
             return
-        self._write(json.dumps({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": text}}, ensure_ascii=False))
+        self._write(json.dumps({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": text}}))
 
     def _finish(self, request_id: Any) -> bool:
         """Whether the app still waits for this request: a cancelled one gets no answer."""
@@ -157,17 +171,34 @@ class Bridge:
             return waited
 
 
-def _requests(message: Any) -> List[Message]:
-    messages = message if isinstance(message, list) else [message]
-    return [one for one in messages if isinstance(one, dict) and "method" in one and one.get("id") is not None]
+def _ask(request: urllib.request.Request, timeout: float) -> Any:
+    """The answer of the server, also when it is an error."""
+    try:
+        return _opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        return error
+
+
+def _as_list(message: Any) -> List[Message]:
+    return message if isinstance(message, list) else [message]
+
+
+def _request_ids(message: Any) -> Set[Any]:
+    """Ids of the messages that need an answer."""
+    return {one["id"] for one in _as_list(message) if "method" in one and isinstance(one.get("id"), (str, int, float))}
+
+
+def _is_answer(message: Any) -> bool:
+    return message is not None and any(one.get("jsonrpc") == "2.0" and one.get("id") is not None for one in _as_list(message))
 
 
 def _parse(text: Any) -> Any:
+    """A message, a list of them, or ``None`` for anything else."""
     try:
         value = json.loads(text)
     except ValueError:
         return None
-    return value if isinstance(value, (dict, list)) else None
+    return value if all(isinstance(one, dict) for one in _as_list(value)) else None
 
 
 def _event_data(stream: IO[bytes]) -> Iterator[str]:
@@ -202,6 +233,13 @@ def key_from_env(app: LocalApp, env: Optional[Dict[str, str]] = None) -> Optiona
     return next((key for key in ((source.get(name) or "").strip() for name in app.key_env) if key), None)
 
 
+def key_problem(app: LocalApp, key: Optional[str]) -> Optional[str]:
+    """What is wrong with a key that cannot travel in a header, without showing the key."""
+    if not key or re.match(r"^[\x21-\x7e]+\Z", key):
+        return None
+    return "The key in %s has a space, a line break or another character that keys do not have. Copy it again." % " or ".join(app.key_env)
+
+
 def help_text(app: LocalApp) -> str:
     return (
         "{title} {version}\n\n"
@@ -220,12 +258,13 @@ def _usage(app: LocalApp, key: Optional[str], days: Optional[str], headers: Dict
         return 1
     url = app.usage_url + ("?days=" + days if days else "")
     try:
-        with _opener.open(urllib.request.Request(url, headers=headers), timeout=60) as response:
-            print(json.dumps(json.loads(response.read()), indent=2))
-            return 0
-    except urllib.error.HTTPError as error:
-        print("HTTP %d: %s" % (error.code, _readable_error(error.read())), file=sys.stderr)
-    except (OSError, ValueError) as error:
+        with _ask(urllib.request.Request(url, headers=headers), 60) as response:
+            body = response.read()
+            if response.code < 300:
+                print(json.dumps(json.loads(body), indent=2))
+                return 0
+            print("HTTP %d: %s" % (response.code, _readable_error(body)), file=sys.stderr)
+    except (OSError, ValueError, http.client.HTTPException) as error:
         print("Could not reach %s: %s" % (urlsplit(url).hostname, getattr(error, "reason", None) or error), file=sys.stderr)
     return 1
 
@@ -236,6 +275,10 @@ def run_cli(app: LocalApp, args: Optional[Sequence[str]] = None) -> int:
     # An app that starts the package without arguments wants the MCP server; a person in a terminal wants the help.
     command = given[0] if given else ("help" if sys.stdin.isatty() else "mcp")
     key = key_from_env(app)
+    problem = key_problem(app, key) if command in ("mcp", "usage") else None
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
     headers = {"user-agent": "%s-python/%s" % (app.name, app.version)}
     if key:
         headers[app.key_header] = key
@@ -246,7 +289,7 @@ def run_cli(app: LocalApp, args: Optional[Sequence[str]] = None) -> int:
         lock = threading.Lock()
 
         def write(line: str) -> None:
-            # Bytes, so Windows adds no \r and any character passes.
+            # Bytes, so Windows adds no \r.
             with lock:
                 sys.stdout.buffer.write(line.encode("utf-8") + b"\n")
                 sys.stdout.buffer.flush()

@@ -1,5 +1,7 @@
 # whatsapp-data-sdk (Python)
 
+<!-- mcp-name: com.checkleaked/whatsapp-data -->
+
 [![PyPI version](https://img.shields.io/pypi/v/whatsapp-data-sdk.svg)](https://pypi.org/project/whatsapp-data-sdk/)
 [![Python versions](https://img.shields.io/pypi/pyversions/whatsapp-data-sdk.svg)](https://pypi.org/project/whatsapp-data-sdk/)
 [![CI](https://github.com/eduair94/whatsapp-data-sdk-python/actions/workflows/ci.yml/badge.svg)](https://github.com/eduair94/whatsapp-data-sdk-python/actions/workflows/ci.yml)
