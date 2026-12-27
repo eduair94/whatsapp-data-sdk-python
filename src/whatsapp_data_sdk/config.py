@@ -10,7 +10,9 @@ from .errors import ValidationError
 PROXY_BASE_URL = "https://whatsapp-proxy.checkleaked.cc"
 RAPIDAPI_LIVE_HOST = "whatsapp-number-validator18.p.rapidapi.com"
 RAPIDAPI_CACHE_HOST = "wp-data-db-only.p.rapidapi.com"
-DEFAULT_USER_AGENT = "whatsapp-data-sdk-python/1.3.0 (+https://pypi.org/project/whatsapp-data-sdk/)"
+#: Version of this package (the same as in pyproject.toml).
+SDK_VERSION = "1.4.0"
+DEFAULT_USER_AGENT = "whatsapp-data-sdk-python/%s (+https://pypi.org/project/whatsapp-data-sdk/)" % SDK_VERSION
 
 
 @dataclass(frozen=True)

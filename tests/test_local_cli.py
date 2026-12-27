@@ -1,0 +1,113 @@
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from whatsapp_data_sdk.local_cli import Bridge, LocalApp, help_text, key_from_env
+
+APP = LocalApp("demo-api", "1.2.3", "Demo API", "https://demo.test/mcp", "https://demo.test/usage", "x-api-key", ("DEMO_KEY", "OLD_KEY"), "https://demo.test/pricing")
+
+
+@pytest.fixture
+def server():
+    """A small MCP server: the method says how it answers."""
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def answer(self, status, body, kind="application/json", **headers):
+            data = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("content-type", kind)
+            self.send_header("content-length", str(len(data)))
+            for name, value in headers.items():
+                self.send_header(name.replace("_", "-"), value)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            message = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            seen.append((message, dict((k.lower(), v) for k, v in self.headers.items())))
+            method, request_id = message.get("method"), message.get("id")
+            if method == "initialize":
+                time.sleep(0.05)
+                self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {"protocolVersion": "2025-06-18"}}), mcp_session_id="s1")
+            elif method == "events":
+                progress = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"})
+                done = json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {}})
+                self.answer(200, "event: message\r\ndata: %s\r\n\r\ndata: %s" % (progress, done), "text/event-stream")
+            elif method == "refused":
+                self.answer(401, json.dumps({"error": "Invalid API key", "message": "The API key is not valid."}))
+            elif method == "redirect":
+                self.answer(302, "", location="https://elsewhere.test/")
+            elif method == "slow":
+                time.sleep(0.4)
+                self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {}}))
+            elif request_id is None:
+                self.answer(202, "")
+            else:
+                self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {"params": message.get("params")}}))
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield "http://127.0.0.1:%d/mcp" % httpd.server_port, seen
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def run(url, *messages, **options):
+    written = []
+    lines = [m if isinstance(m, bytes) else json.dumps(m, ensure_ascii=False).encode("utf-8") + b"\n" for m in messages]
+    Bridge(url, {"x-api-key": "k"}, lambda line: written.append(json.loads(line)), **options).run(iter(lines))
+    return written
+
+
+def call(request_id, method="tools/call", **params):
+    return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+
+
+def test_handshake_goes_first_and_the_session_is_kept(server):
+    url, seen = server
+    written = run(url, call(1, "initialize"), {"jsonrpc": "2.0", "method": "notifications/initialized"}, call(2, q="ñandú\u2028fin"))
+    assert [m["method"] for m, _ in seen] == ["initialize", "notifications/initialized", "tools/call"]
+    headers = seen[2][1]
+    assert (headers["x-api-key"], headers["mcp-session-id"], headers["mcp-protocol-version"]) == ("k", "s1", "2025-06-18")
+    assert [m["id"] for m in written] == [1, 2]
+    assert written[1]["result"]["params"]["q"] == "ñandú\u2028fin"
+
+
+def test_every_message_of_an_event_stream(server):
+    assert [m.get("method", m.get("id")) for m in run(server[0], call(1, "events"))] == ["notifications/progress", 1]
+
+
+def test_a_refusal_is_an_error_the_app_can_show(server):
+    assert run(server[0], call(7, "refused")) == [{"jsonrpc": "2.0", "id": 7, "error": {"code": -32000, "message": "HTTP 401: The API key is not valid."}}]
+
+
+def test_the_key_does_not_follow_a_redirect(server):
+    assert run(server[0], call(1, "redirect"))[0]["error"]["message"].startswith("HTTP 302")
+
+
+def test_network_down_and_slow_server_still_answer(server):
+    assert "Could not reach 127.0.0.1" in run("http://127.0.0.1:9/mcp", call(1))[0]["error"]["message"]
+    assert run(server[0], call(1, "slow"), timeout=0.1)[0]["error"]["code"] == -32000
+
+
+def test_a_cancelled_request_gets_no_answer(server):
+    assert run(server[0], call(1, "slow"), {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}) == []
+
+
+def test_a_line_that_is_not_json(server):
+    written = run(server[0], b"nope\n", b"\n", call(2))
+    assert written[0]["error"]["code"] == -32700
+    assert written[1]["id"] == 2
+
+
+def test_key_and_help():
+    assert key_from_env(APP, {"DEMO_KEY": " ", "OLD_KEY": " old\n"}) == "old"
+    assert key_from_env(APP, {}) is None
+    assert "uvx demo-api mcp" in help_text(APP) and "DEMO_KEY" in help_text(APP)

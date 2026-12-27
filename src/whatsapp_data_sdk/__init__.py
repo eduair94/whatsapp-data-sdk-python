@@ -10,6 +10,7 @@ from .config import (
     PROXY_BASE_URL,
     RAPIDAPI_CACHE_HOST,
     RAPIDAPI_LIVE_HOST,
+    SDK_VERSION,
     Channel,
     ResolvedConfig,
     resolve_config,
@@ -23,10 +24,11 @@ from .errors import (
     ValidationError,
     WhatsAppDataError,
 )
+from .key_usage import KeyUsage
 from .types import PictureResult
 from .utils import to_digits, to_e164
 
-__version__ = "1.3.0"
+__version__ = SDK_VERSION
 
 __all__ = [
     "WhatsAppDataClient",
@@ -43,6 +45,7 @@ __all__ = [
     "NetworkError",
     "TimeoutError",
     "ValidationError",
+    "KeyUsage",
     "PictureResult",
     "to_digits",
     "to_e164",

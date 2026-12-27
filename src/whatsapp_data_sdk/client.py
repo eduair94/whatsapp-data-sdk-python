@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 from .config import ResolvedConfig, resolve_config
 from .errors import ValidationError
 from .http import HttpTransport
+from .key_usage import KeyUsage
 from .types import (
     BulkDbResponse,
     CarrierAltResponse,
@@ -70,6 +71,30 @@ class WhatsAppDataClient:
             session=session,
         )
         self.http = HttpTransport(self.config)
+
+    # ── Your key ────────────────────────────────────────────────────────
+
+    def get_usage(
+        self,
+        *,
+        days: Optional[int] = None,
+        timeout: Optional[float] = None,
+        retries: Optional[int] = None,
+    ) -> KeyUsage:
+        """Balance and usage of your key: requests left, when it ends, how long
+        the balance lasts and the use per day and endpoint. ``GET /usage``
+
+        Free: it takes nothing from the balance, and it also answers for a key
+        that ended or is used up. ``days`` is 7, 30 (default) or 90. Direct
+        keys only: a RapidAPI key has its usage on the RapidAPI dashboard.
+        """
+        if self.config.transport == "rapidapi":
+            raise ValidationError(
+                "get_usage() needs a direct API key; a RapidAPI key has its usage on the RapidAPI dashboard"
+            )
+        return self.http.request(
+            self.config.live, "/usage", query={"days": days}, timeout=timeout, retries=retries
+        ).data
 
     # ── Profile ─────────────────────────────────────────────────────────
 

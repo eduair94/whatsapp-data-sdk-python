@@ -31,6 +31,45 @@ profile = client.get_profile("59898297150")
 print(profile.get("exists"), profile.get("about"), profile.get("profilePic"))
 ```
 
+## Balance and usage of your key
+
+```python
+usage = client.get_usage(days=30)  # 7, 30 or 90
+print(usage["requests"]["left"], usage["forecast"], usage["usage"])
+```
+
+It is free: it takes nothing from the balance, and it also answers for a key that ended or is used up. Without code:
+
+```bash
+WHATSAPP_API_KEY=your-key uvx whatsapp-data-sdk usage
+```
+
+## MCP server: use it from Claude, Cursor or VS Code
+
+One command, nothing to install ([uv](https://docs.astral.sh/uv/) brings `uvx`):
+
+```bash
+claude mcp add whatsapp --env WHATSAPP_API_KEY=your-key -- uvx whatsapp-data-sdk mcp
+```
+
+Claude Desktop, Cursor, Windsurf and other apps with a JSON file:
+
+```json
+{
+  "mcpServers": {
+    "whatsapp": {
+      "command": "uvx",
+      "args": ["whatsapp-data-sdk", "mcp"],
+      "env": { "WHATSAPP_API_KEY": "your-key" }
+    }
+  }
+}
+```
+
+Get a key at [whatsapp.checkleaked.cc/pricing](https://whatsapp.checkleaked.cc/pricing). With Node.js instead of Python:
+`npx -y whatsapp-data-sdk mcp`. An app that takes a web address can use the hosted server:
+`https://whatsapp-mcp.checkleaked.com/mcp` with the key in the header `x-rapidapi-key`.
+
 ## Authentication & hosts
 
 Your key is always sent in `x-rapidapi-key`. Choose where requests go with `transport`:

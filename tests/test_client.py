@@ -15,6 +15,21 @@ from whatsapp_data_sdk import (
 from .helpers import FakeSession, make
 
 
+# ── your key ─────────────────────────────────────────────────────────────
+
+def test_get_usage_reads_the_balance():
+    client, s = make([{"json": {"status": "active", "requests": {"total": 10, "used": 4, "left": 6}}}])
+    assert client.get_usage(days=7)["requests"]["left"] == 6
+    assert s.calls[0]["url"] == "https://whatsapp-proxy.checkleaked.cc/usage?days=7"
+
+
+def test_get_usage_refuses_a_rapidapi_key_before_any_request():
+    client, s = make([], transport="rapidapi")
+    with pytest.raises(ValidationError):
+        client.get_usage()
+    assert s.calls == []
+
+
 # ── profile ──────────────────────────────────────────────────────────────
 
 def test_get_profile_strips_non_digits_and_sends_key():

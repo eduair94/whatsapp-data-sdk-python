@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Local MCP server: `uvx whatsapp-data-sdk mcp` starts it over stdio, with your key in `WHATSAPP_API_KEY`. The tools are the ones of the hosted server, `https://whatsapp-mcp.checkleaked.com/mcp`, so new tools need no update.
+- `get_usage(days=...)` — `GET /usage`: requests left, when the key ends, how long the balance lasts and the use per day and endpoint. It is free. Direct keys only. From a terminal: `uvx whatsapp-data-sdk usage`.
+- New exports: `KeyUsage` and `SDK_VERSION`.
+
 ## 1.3.0
 
 - Removed `download_entire_database()`: the API no longer offers the full database download, on any tier. `GET /backup/info` answers 410 with `code: "FULL_DOWNLOAD_DISABLED"`, so older SDK versions get an error. `get_leaked_numbers_info()` is unchanged.
