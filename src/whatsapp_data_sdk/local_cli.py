@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from typing import IO, Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
@@ -67,6 +68,7 @@ class Bridge:
         self._timeout = timeout
         self._lock = threading.Lock()
         self._running: Set[Any] = set()
+        self._cancelled: Set[Any] = set()
         self._session: Optional[str] = None
         self._protocol: Optional[str] = None
 
@@ -84,8 +86,7 @@ class Bridge:
                 continue
             method = message.get("method") if isinstance(message, dict) else None
             if method == "notifications/cancelled":
-                with self._lock:
-                    self._running.discard((message.get("params") or {}).get("requestId"))
+                self._cancel(message.get("params"))
             if ready is not None:
                 # The handshake goes first: the rest waits for it.
                 ready.join()
@@ -99,21 +100,24 @@ class Bridge:
             if method in ("initialize", "notifications/initialized"):
                 ready = task
         for task, ids in tasks:
-            while task.is_alive() and not self._cancelled(ids):
+            # An answered request is waited for too: its thread may still be writing the answer.
+            while task.is_alive() and not (ids and ids <= self._cancelled):
                 task.join(0.05)
 
-    def _cancelled(self, ids: Set[Any]) -> bool:
-        with self._lock:
-            return bool(ids) and not ids & self._running
+    def _cancel(self, params: Any) -> None:
+        request_id = params.get("requestId") if isinstance(params, dict) else None
+        if isinstance(request_id, (str, int, float)) and self._finish(request_id):
+            self._cancelled.add(request_id)
 
     def _forward(self, message: Any, waiting: Set[Any]) -> None:
         asked = bool(waiting)
+        deadline = time.monotonic() + self._timeout
         failure = "The server closed the connection without an answer."
         try:
             with self._open(message) as response:
                 self._session = response.headers.get("mcp-session-id") or self._session
                 if "text/event-stream" in (response.headers.get("content-type") or ""):
-                    for data in _event_data(response):
+                    for data in _event_data(response, deadline):
                         self._deliver(_parse(data), waiting)
                         if asked and not waiting:
                             # Everything is answered: do not wait for a server that keeps the stream open.
@@ -201,10 +205,13 @@ def _parse(text: Any) -> Any:
     return value if all(isinstance(one, dict) for one in _as_list(value)) else None
 
 
-def _event_data(stream: IO[bytes]) -> Iterator[str]:
+def _event_data(stream: IO[bytes], deadline: float) -> Iterator[str]:
     """The ``data`` of each event of a server-sent events stream."""
     data: List[str] = []
     for raw in stream:
+        # The limit of the socket starts again with every line, and a server can send empty comments for ever.
+        if time.monotonic() > deadline:
+            raise TimeoutError("the server took too long to answer")
         line = raw.decode("utf-8").rstrip("\r\n")
         if line.startswith("data:"):
             data.append(line[5:].lstrip())

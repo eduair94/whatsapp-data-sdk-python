@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,6 +65,18 @@ def server():
                 self.wfile.write(("data: %s\n\n" % json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {}})).encode("utf-8"))
                 self.wfile.flush()
                 time.sleep(OPEN_STREAM)
+            elif method == "only pings":
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.end_headers()
+                try:
+                    while True:
+                        self.wfile.write(b": ping\n\n")
+                        time.sleep(0.05)
+                except OSError:
+                    pass
+            elif method == "big":
+                self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {"text": "x" * 3000000}}))
             elif method == "slow":
                 time.sleep(0.4)
                 self.answer(200, json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {}}))
@@ -129,6 +143,28 @@ def test_cancelled_calls_do_not_hold_up_the_rest(server):
     start = time.monotonic()
     assert run(server[0], *cancelled, call(99))[-1]["id"] == 99
     assert time.monotonic() - start < OPEN_STREAM / 2
+
+
+def test_a_server_that_only_sends_pings_is_not_waited_for_ever(server):
+    written = run(server[0], call(1, "only pings"), timeout=0.5)
+    assert (written[0]["id"], written[0]["error"]["code"]) == (1, -32000)
+
+
+@pytest.mark.parametrize("params", [{"requestId": [1]}, {"requestId": None}, [1], None])
+def test_a_cancellation_that_makes_no_sense_changes_nothing(server, params):
+    assert [m["id"] for m in run(server[0], {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": params}, call(2))] == [2]
+
+
+def test_the_last_answer_is_written_whole_before_the_program_ends(server):
+    code = "import sys; from " + Bridge.__module__ + " import Bridge; out = sys.stdout.buffer; Bridge(sys.argv[1], {}, lambda line: (out.write(line.encode() + b'\\n'), out.flush())).run(iter(sys.stdin.buffer.readline, b''))"
+    program = subprocess.Popen([sys.executable, "-c", code, server[0]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    program.stdin.write(json.dumps(call(1, "big")).encode() + b"\n")
+    program.stdin.close()
+    # The app reads late: the answer does not fit in the pipe, so the program is still writing it.
+    time.sleep(1.5)
+    answer, errors = program.stdout.read(), program.stderr.read()
+    assert (program.wait(10), errors) == (0, b"")
+    assert len(json.loads(answer)["result"]["text"]) == 3000000
 
 
 def test_an_error_cut_in_the_middle_is_still_an_answer(server):
